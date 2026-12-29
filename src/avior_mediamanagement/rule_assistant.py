@@ -81,7 +81,7 @@ def register_rule_assistant(
         endpoints = [
             endpoint
             for endpoint in await asyncio.to_thread(chat_endpoints, service.config, for_job=True)
-            if endpoint["api"] in {"ollama", "openai"}
+            if chat.is_chat_endpoint(endpoint)
         ]
         if not endpoints:
             raise HTTPException(503, "No compatible chat model configured.")

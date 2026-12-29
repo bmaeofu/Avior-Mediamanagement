@@ -18,7 +18,7 @@ def question(text, chat_id=None):
 
 
 def test_ambiguous_series_order_is_clarified_before_lookup(tmp_path, monkeypatch):
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     from avior_mediamanagement.series_catalog import EpisodeGuide
 
     entries = [
@@ -64,7 +64,7 @@ def test_ambiguous_series_order_is_clarified_before_lookup(tmp_path, monkeypatch
 
 
 def test_history_is_authoritative_and_other_accounts_cannot_access_it(tmp_path, monkeypatch):
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     app.state.users.create('reader', 'startpasswort-1', ROLE_RO, must_change_password=False)
     received = []
 
@@ -96,7 +96,7 @@ def test_history_is_authoritative_and_other_accounts_cannot_access_it(tmp_path, 
 
 
 def test_streamed_tools_obey_roles_and_reuse_results(tmp_path, monkeypatch):
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     app.state.users.create('reader', 'startpasswort-1', ROLE_RO, must_change_password=False)
     service = app.state.timer_service
     monkeypatch.setattr(service, 'pending_movies', lambda: pytest.fail('unnecessary pool access'))
@@ -169,7 +169,7 @@ def test_direct_chat_needs_no_model_or_catalog(tmp_path, monkeypatch):
 
 
 def test_chat_include_is_only_a_proposal_for_a_timer_planner(tmp_path, monkeypatch):
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     service = app.state.timer_service
     app.state.users.create('planner', 'startpasswort-1', ROLE_TI, must_change_password=False)
     service.last_decisions = [{'event': service.client.event}]
@@ -195,7 +195,7 @@ def test_chat_include_is_only_a_proposal_for_a_timer_planner(tmp_path, monkeypat
 
 
 def test_chat_paging_replays_only_owned_read_queries(tmp_path, monkeypatch):
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     calls = []
 
     async def search(base_url, query, **kwargs):

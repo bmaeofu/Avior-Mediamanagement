@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -23,6 +22,16 @@ from avior_mediamanagement.chat import (
 )
 
 BERLIN = ZoneInfo("Europe/Berlin")
+SERVICE = "http://llm.test/v1"
+
+
+def _endpoint(model="m", *, api="openai", index=0, **options):
+    return {"base_url": SERVICE, "model": model, "api": api, "service_id": f"chat-{index}", **options}
+
+
+def _completion(content="", calls=None):
+    message = {"content": content, "tool_calls": calls or []}
+    return httpx.Response(200, json={"choices": [{"message": message}]})
 
 
 def test_the_prompt_names_today_and_forbids_inventing_dates() -> None:
@@ -60,7 +69,7 @@ def test_clarification_pauses_required_search_and_keeps_context_for_the_answer()
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            settings = dict(endpoints=[{"base_url": "http://local", "model": "m"}],
+            settings = dict(endpoints=[_endpoint()],
                             run_tool=execute, client=client, history=2)
             messages = [{"role": "user", "content": original}]
             result = await chat(messages=messages, **settings)
@@ -95,7 +104,7 @@ def test_explicit_imdb_series_filter_never_uses_personal_stars():
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await chat(
-                endpoints=[{"base_url": "http://local", "model": "m"}],
+                endpoints=[_endpoint()],
                 messages=[{"role": "user", "content": "Welche Serien mit IMDB Bewertung >7 befinden sich in der Medialibrary?"}],
                 run_tool=execute, client=client,
             )
@@ -120,7 +129,7 @@ def test_series_imdb_claim_without_a_lookup_is_not_published():
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await chat(
-                endpoints=[{"base_url": "http://local", "model": "m"}],
+                endpoints=[_endpoint()],
                 messages=[{"role": "user", "content": "Serien mit IMDb > 7?"}],
                 run_tool=_no_tool, client=client, emit=events.append,
             )
@@ -318,27 +327,13 @@ def test_the_chat_sends_the_dated_prompt_to_the_model() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
         seen.append(payload)
-        return httpx.Response(
-            200,
-            json={
-                "message": {
-                    "content": "Heute Abend läuft nichts auf ARTE.",
-                    "tool_calls": [],
-                }
-            },
-        )
+        return _completion("Heute Abend läuft nichts auf ARTE.")
 
     async def run() -> dict[str, object]:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[
-                    {
-                        "base_url": "http://model:11434",
-                        "model": "qwen3:8b",
-                        "api": "ollama",
-                    }
-                ],
+                endpoints=[_endpoint("qwen3:8b", api="ollama")],
                 messages=[{"role": "user", "content": "Läuft heute Abend etwas auf ARTE?"}],
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -348,10 +343,7 @@ def test_the_chat_sends_the_dated_prompt_to_the_model() -> None:
     result = asyncio.run(run())
 
     assert "nicht verifizieren" in result["reply"]
-    # The first request is the readiness probe ("ready?") - the real turn is the
-    # one that carries a system prompt.
-    question = next(payload for payload in seen if payload["messages"][0]["role"] == "system")
-    system = question["messages"][0]
+    system = seen[0]["messages"][0]
     assert system["role"] == "system"
     assert "30.10.2026" in system["content"]
     assert "library-metadata.sqlite.series_imdb_rating" in system["content"]
@@ -366,75 +358,34 @@ def _json_request(monkeypatch, endpoint, handler) -> str:
     return asyncio.run(json_content(endpoint, [{"role": "user", "content": "JSON"}]))
 
 
-def test_json_openai_drops_rejected_reasoning_even_on_the_slow_retry(monkeypatch) -> None:
-    attempts = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "https://host/v1/chat/completions"
-        assert request.headers["authorization"] == "Bearer token"
-        body = json.loads(request.content)
-        attempts.append((request.extensions["timeout"]["read"], body.pop("reasoning_effort", None)))
-        assert body == {
-            "model": "chosen",
+@pytest.mark.parametrize("api", ["openai", "ollama"])
+def test_json_posts_only_service_id_and_completion_options(monkeypatch, api) -> None:
+    def handler(request):
+        assert str(request.url) == SERVICE + "/chat/completions"
+        assert "authorization" not in request.headers
+        assert json.loads(request.content) == {
+            "model": "chat-1",
             "messages": [{"role": "user", "content": "JSON"}],
             "temperature": 0,
         }
-        if len(attempts) == 1:
-            return httpx.Response(400)
-        if len(attempts) == 2:
-            raise httpx.ReadTimeout("busy")
-        return httpx.Response(200, json={"choices": [{"message": {"content": '{"id":1}'}}]})
+        return _completion('{"id":1}')
 
-    endpoint = {
-        "api": "openai", "base_url": "https://host/", "model": "chosen", "api_key": "token",
-        "num_ctx": 2000, "reasoning": "low", "timeout_seconds": 4, "slow_timeout_seconds": 12,
-    }
+    endpoint = _endpoint("chosen", api=api, index=1, num_ctx=8192, reasoning="low", api_key="private")
     assert _json_request(monkeypatch, endpoint, handler) == '{"id":1}'
-    assert attempts == [(4, "low"), (4, None), (12, None)]
 
 
-@pytest.mark.parametrize(
-    ("reasoning", "think"), [("none", False), ("enabled", True), ("high", True)]
-)
-def test_json_ollama_uses_native_context_and_thinking(monkeypatch, reasoning, think) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert str(request.url) == "http://local/api/chat"
-        assert json.loads(request.content) == {
-            "model": "local-model",
-            "messages": [{"role": "user", "content": "JSON"}],
-            "options": {"temperature": 0, "num_ctx": 8192},
-            "think": think,
-            "stream": False,
-        }
-        return httpx.Response(200, json={"message": {"content": '{"titles":["A"]}'}})
-
-    endpoint = {
-        "api": "ollama", "base_url": "http://local/v1/", "model": "local-model",
-        "num_ctx": 8192, "reasoning": reasoning,
-    }
-    assert _json_request(monkeypatch, endpoint, handler) == '{"titles":["A"]}'
-
-
-def test_json_openai_does_not_send_an_ollama_thinking_switch(monkeypatch) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        assert "reasoning_effort" not in body and "think" not in body
-        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
-
-    endpoint = {"base_url": "https://host", "model": "chosen", "reasoning": "enabled"}
-    assert _json_request(monkeypatch, endpoint, handler) == "{}"
-
-
-def test_json_never_posts_to_native_decisions(monkeypatch) -> None:
-    endpoint = {"api": "decisions", "base_url": "https://host", "model": "gemini-decision"}
+@pytest.mark.parametrize("endpoint", [
+    _endpoint(api="decisions"), {"base_url": "http://provider.invalid", "model": "m"},
+])
+def test_json_never_posts_to_non_chat_or_direct_endpoints(monkeypatch, endpoint) -> None:
     assert _json_request(monkeypatch, endpoint, lambda _: pytest.fail("unexpected POST")) == ""
 
 
 @pytest.mark.parametrize(
     ("api", "failure", "budgets"),
     [
-        ("openai", "timeout", [3, 10]),
-        ("openai", "bad_request", [3, 3]),
+        ("openai", "timeout", [3]),
+        ("openai", "bad_request", [3]),
         ("ollama", "bad_request", [3]),
         ("openai", "connection", [3]),
         ("openai", "empty_choices", [3]),
@@ -458,12 +409,9 @@ def test_json_failure_stops_at_the_endpoint_budget(monkeypatch, api, failure, bu
             return httpx.Response(200, json={"choices": []})
         if failure == "not_json":
             return httpx.Response(200, text="unavailable")
-        return httpx.Response(200, json={"message": {"content": ["invalid"]}})
+        return _completion(["invalid"])
 
-    endpoint = {
-        "api": api, "base_url": "http://host", "model": "chosen", "reasoning": "none",
-        "timeout_seconds": 3, "slow_timeout_seconds": 10,
-    }
+    endpoint = _endpoint(api=api, timeout_seconds=3)
     assert _json_request(monkeypatch, endpoint, handler) == ""
     assert attempts == budgets
 
@@ -472,238 +420,17 @@ async def _no_tool(name: str, arguments: dict[str, object]) -> dict[str, object]
     return {"error": f"not expected: {name}"}
 
 
-def test_a_silent_host_is_abandoned_and_the_next_one_answers() -> None:
-    """An average answer takes seconds; a host that is silent is busy."""
-    import asyncio
+def test_service_order_without_probes_and_timeout_fallback_preserves_history() -> None:
+    seen = []
 
-    calls: list[str] = []
-
-    class Transport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            host = request.url.host
-            if host == "busy":
-                calls.append("busy")
-                # The read timeout httpcore would raise after the budget.
-                raise httpx.ReadTimeout("busy", request=request)
-            calls.append("idle")
-            return httpx.Response(
-                200, json={"message": {"content": "hier", "tool_calls": []}}
-            )
-
-    async def run() -> dict[str, object]:
-        transport = Transport()
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await chat(
-                endpoints=[
-                    {"base_url": "http://busy:11434", "model": "m", "api": "ollama"},
-                    {"base_url": "http://idle:11434", "model": "m", "api": "ollama"},
-                ],
-                messages=[{"role": "user", "content": "Hallo"}],
-                run_tool=lambda name, arguments: _no_tool(name, arguments),
-                client=client,
-                timeout=0.2,
-                slow_timeout=2.0,
-            )
-
-    result = asyncio.run(run())
-
-    assert result["reply"] == "hier"
-    assert result["served_by"]["base_url"] == "http://idle:11434"
-    assert calls[0] == "busy", "der belegte Host wird zuerst versucht"
-    assert calls[-1] == "idle"
-
-
-def test_the_readiness_answer_decides_the_order() -> None:
-    """A host that does not answer "ready?" inside the window is tried last."""
-    import asyncio
-
-    calls: list[str] = []
-
-    class Transport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            host = request.url.host
-            body = request.content.decode()
-            if request.url.path.endswith("/api/ps"):
-                # Both hosts have the model in memory, so the probe decides.
-                return httpx.Response(200, json={"models": [{"name": "m", "model": "m"}]})
-            if "ready?" in body and host == "slow":
-                calls.append("probe-slow")
-                raise httpx.ReadTimeout("slow", request=request)
-            if "ready?" in body:
-                calls.append(f"probe-{host}")
-                return httpx.Response(200, json={"message": {"content": "ok"}})
-            calls.append(f"answer-{host}")
-            return httpx.Response(
-                200, json={"message": {"content": "hier", "tool_calls": []}}
-            )
-
-    async def run() -> dict[str, object]:
-        async with httpx.AsyncClient(transport=Transport()) as client:
-            return await chat(
-                endpoints=[
-                    {"base_url": "http://slow:11434", "model": "m", "api": "ollama"},
-                    {"base_url": "http://fast:11434", "model": "m", "api": "ollama"},
-                ],
-                preference="fastest",
-                messages=[{"role": "user", "content": "Hallo"}],
-                run_tool=lambda name, arguments: _no_tool(name, arguments),
-                client=client,
-                ready_timeout=5.0,
-            )
-
-    result = asyncio.run(run())
-
-    assert result["served_by"]["base_url"] == "http://fast:11434"
-    assert "answer-slow" not in calls, "der stumme Host wird gar nicht gefragt"
-
-
-def test_a_host_without_the_model_is_not_asked_first() -> None:
-    """A host that would have to load the model pays 13 s before it answers."""
-    import asyncio
-
-    calls: list[str] = []
-
-    class Transport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            host = request.url.host
-            if request.url.path.endswith("/api/ps"):
-                models = [] if host == "cold" else [{"name": "m", "model": "m"}]
-                return httpx.Response(200, json={"models": models})
-            body = request.content.decode()
-            if "ready?" in body:
-                calls.append(f"probe-{host}")
-                return httpx.Response(200, json={"message": {"content": "ok"}})
-            calls.append(f"answer-{host}")
-            return httpx.Response(
-                200, json={"message": {"content": "hier", "tool_calls": []}}
-            )
-
-    async def run() -> dict[str, object]:
-        async with httpx.AsyncClient(transport=Transport()) as client:
-            return await chat(
-                endpoints=[
-                    {"base_url": "http://cold:11434", "model": "m", "api": "ollama"},
-                    {"base_url": "http://warm:11434", "model": "m", "api": "ollama"},
-                ],
-                preference="fastest",
-                messages=[{"role": "user", "content": "Hallo"}],
-                run_tool=lambda name, arguments: _no_tool(name, arguments),
-                client=client,
-            )
-
-    result = asyncio.run(run())
-
-    assert result["served_by"]["base_url"] == "http://warm:11434"
-    assert "probe-cold" not in calls, "ein kalter Host wird nicht mit Fragen geweckt"
-
-
-def test_a_host_with_another_model_steps_back() -> None:
-    """Swapping a loaded model costs more than asking the other instance."""
-    import asyncio
-
-    calls: list[str] = []
-
-    class Transport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            host = request.url.host
-            if request.url.path.endswith("/api/ps"):
-                models = (
-                    [{"name": "ein-anderes-modell", "model": "ein-anderes-modell"}]
-                    if host == "busy"
-                    else [{"name": "m", "model": "m"}]
-                )
-                return httpx.Response(200, json={"models": models})
-            body = request.content.decode()
-            if "ready?" in body:
-                calls.append(f"probe-{host}")
-                return httpx.Response(200, json={"message": {"content": "ok"}})
-            calls.append(f"answer-{host}")
-            return httpx.Response(
-                200, json={"message": {"content": "hier", "tool_calls": []}}
-            )
-
-    async def run() -> dict[str, object]:
-        async with httpx.AsyncClient(transport=Transport()) as client:
-            return await chat(
-                endpoints=[
-                    {"base_url": "http://busy:11434", "model": "m", "api": "ollama"},
-                    {"base_url": "http://free:11434", "model": "m", "api": "ollama"},
-                ],
-                preference="fastest",
-                messages=[{"role": "user", "content": "Hallo"}],
-                run_tool=lambda name, arguments: _no_tool(name, arguments),
-                client=client,
-            )
-
-    result = asyncio.run(run())
-
-    assert result["served_by"]["base_url"] == "http://free:11434"
-    assert "probe-busy" not in calls
-
-
-def test_with_no_model_loaded_the_first_host_is_told_to_load_it() -> None:
-    """No host has it: load on the first one, wait, then ask."""
-    import asyncio
-
-    calls: list[str] = []
-
-    class Transport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            host = request.url.host
-            if request.url.path.endswith("/api/ps"):
-                return httpx.Response(200, json={"models": []})
-            if request.url.path.endswith("/api/generate"):
-                calls.append(f"load-{host}")
-                return httpx.Response(200, json={"response": "", "done": True})
-            body = request.content.decode()
-            if "ready?" in body:
-                calls.append(f"probe-{host}")
-                return httpx.Response(200, json={"message": {"content": "ok"}})
-            calls.append(f"answer-{host}")
-            return httpx.Response(
-                200, json={"message": {"content": "hier", "tool_calls": []}}
-            )
-
-    async def run() -> dict[str, object]:
-        async with httpx.AsyncClient(transport=Transport()) as client:
-            return await chat(
-                endpoints=[
-                    {"base_url": "http://first:11434", "model": "m", "api": "ollama"},
-                    {"base_url": "http://second:11434", "model": "m", "api": "ollama"},
-                ],
-                messages=[{"role": "user", "content": "Hallo"}],
-                run_tool=lambda name, arguments: _no_tool(name, arguments),
-                client=client,
-                load_timeout=15.0,
-            )
-
-    result = asyncio.run(run())
-
-    assert result["served_by"]["base_url"] == "http://first:11434"
-    assert calls[0] == "load-first", "die primäre Instanz wird mit dem Laden beauftragt"
-
-
-def test_every_endpoint_receives_the_same_conversation() -> None:
-    """A switch mid-turn must not drop what the operator already said."""
-    import asyncio
-
-    seen: list[list[dict[str, str]]] = []
-
-    class Transport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            host = request.url.host
-            if request.url.path.endswith("/api/ps"):
-                models = [] if host == "cold" else [{"name": "m", "model": "m"}]
-                return httpx.Response(200, json={"models": models})
-            payload = json.loads(request.content)
-            if payload["messages"][0]["content"] == "ready?":
-                return httpx.Response(200, json={"message": {"content": "ok"}})
-            if host == "first":
-                raise httpx.ReadTimeout("first", request=request)
-            seen.append(payload["messages"])
-            return httpx.Response(
-                200, json={"message": {"content": "hier", "tool_calls": []}}
-            )
+    def handler(request):
+        assert request.method == "POST"
+        assert str(request.url) == SERVICE + "/chat/completions"
+        payload = json.loads(request.content)
+        seen.append(payload)
+        if payload["model"] == "chat-1":
+            raise httpx.ReadTimeout("busy", request=request)
+        return _completion("hier")
 
     thread = [
         {"role": "user", "content": "Welche Filme kommen morgen?"},
@@ -712,12 +439,9 @@ def test_every_endpoint_receives_the_same_conversation() -> None:
     ]
 
     async def run() -> dict[str, object]:
-        async with httpx.AsyncClient(transport=Transport()) as client:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await chat(
-                endpoints=[
-                    {"base_url": "http://first:11434", "model": "m", "api": "ollama"},
-                    {"base_url": "http://second:11434", "model": "m", "api": "ollama"},
-                ],
+                endpoints=[_endpoint(api="ollama", index=1), _endpoint(api="ollama")],
                 messages=thread,
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -725,8 +449,11 @@ def test_every_endpoint_receives_the_same_conversation() -> None:
 
     result = asyncio.run(run())
 
-    assert result["served_by"]["base_url"] == "http://second:11434"
-    conversation = seen[-1]
+    assert result["reply"] == "hier"
+    assert [payload["model"] for payload in seen] == ["chat-1", "chat-0"]
+    assert seen[0]["messages"] == seen[1]["messages"]
+    assert result["skipped"][0]["reason"] == "ReadTimeout"
+    conversation = seen[-1]["messages"]
     assert conversation[0]["role"] == "system"
     assert [message["content"] for message in conversation[1:]] == [
         "Welche Filme kommen morgen?",
@@ -838,35 +565,12 @@ def test_the_turn_marks_a_path_the_tool_never_returned() -> None:
     rounds = {"count": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
         rounds["count"] += 1
         if rounds["count"] == 1:
-            return httpx.Response(
-                200,
-                json={
-                    "message": {
-                        "content": "",
-                        "tool_calls": [
-                            {
-                                "function": {
-                                    "name": "series_episodes",
-                                    "arguments": {"name": "In aller Freundschaft"},
-                                }
-                            }
-                        ],
-                    }
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "message": {
-                    "content": f"Neueste: {real}\nÄltere: {invented}",
-                    "tool_calls": [],
-                }
-            },
-        )
+            return _completion(calls=[{"function": {
+                "name": "series_episodes", "arguments": '{"name":"In aller Freundschaft"}',
+            }}])
+        return _completion(f"Neueste: {real}\nÄltere: {invented}")
 
     async def run_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
         return {"library_count": 320, "library": [{"number": 1153, "episode": "Des Guten zu viel", "path": real}]}
@@ -875,7 +579,7 @@ def test_the_turn_marks_a_path_the_tool_never_returned() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[{"base_url": "http://model:11434", "model": "qwen3:8b", "api": "ollama"}],
+                endpoints=[_endpoint("qwen3:8b", api="ollama")],
                 messages=[{"role": "user", "content": "Neueste Episode?"}],
                 run_tool=run_tool,
                 client=client,
@@ -917,15 +621,13 @@ def test_the_newest_entries_are_named_instead_of_the_end_of_the_list() -> None:
 
 def test_the_turn_reports_how_long_it_took() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200, json={"message": {"content": "Fertig.", "tool_calls": []}}
-        )
+        return _completion("Fertig.")
 
     async def run() -> dict[str, object]:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[{"base_url": "http://model:11434", "model": "m", "api": "ollama"}],
+                endpoints=[_endpoint(api="ollama")],
                 messages=[{"role": "user", "content": "Hallo"}],
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -1005,19 +707,13 @@ def test_a_correction_round_fixes_the_pairing() -> None:
         text = json.dumps(messages, ensure_ascii=False)
         if "Deine Antwort nennt eine Folgennummer" in text:
             calls["corrected"] += 1
-            return httpx.Response(200, json={
-                "message": {"content": "In aller Freundschaft (334) - Umwege liegt vor.", "tool_calls": []}
-            })
+            return _completion("In aller Freundschaft (334) - Umwege liegt vor.")
         if last.get("role") == "tool":
             calls["tool"] += 1
-            return httpx.Response(200, json={
-                "message": {"content": "Folge (334) - Schadensbegrenzung liegt vor.", "tool_calls": []}
-            })
-        return httpx.Response(200, json={
-            "message": {"content": "", "tool_calls": [
-                {"function": {"name": "series_episodes", "arguments": {"name": "In aller Freundschaft"}}}
-            ]}
-        })
+            return _completion("Folge (334) - Schadensbegrenzung liegt vor.")
+        return _completion(calls=[{"function": {
+            "name": "series_episodes", "arguments": '{"name":"In aller Freundschaft"}',
+        }}])
 
     async def run_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
         return {"library_count": 1, "library": [{
@@ -1029,7 +725,7 @@ def test_a_correction_round_fixes_the_pairing() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[{"base_url": "http://model:11434", "model": "m", "api": "ollama"}],
+                endpoints=[_endpoint(api="ollama")],
                 messages=[{"role": "user", "content": "Bitte Folge 334 abspielen"}],
                 run_tool=run_tool,
                 client=client,
@@ -1077,13 +773,12 @@ def test_an_answer_that_ignores_the_asked_number_is_sent_back_once() -> None:
         last = messages[-1] if messages else {}
         if "Die Frage betrifft Folge 334" in json.dumps(messages, ensure_ascii=False):
             calls["corrected"] += 1
-            return httpx.Response(200, json={"message": {
-                "content": "In aller Freundschaft (334) - Umwege liegt vor.", "tool_calls": []}})
+            return _completion("In aller Freundschaft (334) - Umwege liegt vor.")
         if last.get("role") == "tool":
-            return httpx.Response(200, json={"message": {
-                "content": "Die Episode Schadensbegrenzung (Folge 3) liegt vor.", "tool_calls": []}})
-        return httpx.Response(200, json={"message": {"content": "", "tool_calls": [
-            {"function": {"name": "series_episodes", "arguments": {"name": "In aller Freundschaft"}}}]}})
+            return _completion("Die Episode Schadensbegrenzung (Folge 3) liegt vor.")
+        return _completion(calls=[{"function": {
+            "name": "series_episodes", "arguments": '{"name":"In aller Freundschaft"}',
+        }}])
 
     async def run_tool(name: str, arguments: dict[str, object]) -> dict[str, object]:
         return {"library_count": 2, "library": [
@@ -1096,7 +791,7 @@ def test_an_answer_that_ignores_the_asked_number_is_sent_back_once() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[{"base_url": "http://model:11434", "model": "m", "api": "ollama"}],
+                endpoints=[_endpoint(api="ollama")],
                 messages=[{"role": "user", "content": "Bitte episode 334 abspielen"}],
                 run_tool=run_tool,
                 client=client,
@@ -1109,76 +804,19 @@ def test_an_answer_that_ignores_the_asked_number_is_sent_back_once() -> None:
     assert "334" in result["reply"]
 
 
-def test_an_openai_host_gets_the_configured_bearer_token() -> None:
-    """Gemini's compatibility API authenticates with a bearer token."""
-    seen: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        return httpx.Response(
-            200,
-            json={"choices": [{"message": {"content": "ok", "tool_calls": []}}]},
-        )
-
-    async def run() -> dict[str, object]:
-        transport = httpx.MockTransport(handler)
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await chat(
-                endpoints=[
-                    {
-                        "base_url": "https://generativelanguage.example/openai",
-                        "model": "gemini-2.5-flash",
-                        "api": "openai",
-                        "api_key": "test-key",
-                    }
-                ],
-                messages=[{"role": "user", "content": "Hallo"}],
-                run_tool=lambda name, arguments: _no_tool(name, arguments),
-                client=client,
-                now=datetime(2026, 10, 30, 21, 15, tzinfo=BERLIN),
-            )
-
-    asyncio.run(run())
-
-    assert seen
-    assert all(
-        request.headers.get("authorization") == "Bearer test-key" for request in seen
-    )
-
-
 def test_a_host_that_failed_is_named_in_the_answer() -> None:
     """A silent fallback leaves the operator wondering why Gemini never answered."""
 
     def handler(request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if "broken" in url:
+        if json.loads(request.content)["model"] == "chat-0":
             return httpx.Response(500, text="boom")
-        # The fallback answers readiness slower, so the broken host is preferred
-        # and its failure is what the answer has to name.
-        time.sleep(0.05)
-        if url.endswith("/api/ps"):
-            return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
-        return httpx.Response(
-            200, json={"message": {"content": "ok", "tool_calls": []}}
-        )
+        return _completion("ok")
 
     async def run() -> dict[str, object]:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[
-                    {
-                        "base_url": "http://broken/v1",
-                        "model": "gemini-2.5-flash",
-                        "api": "openai",
-                        "api_key": "key",
-                    },
-                    {
-                        "base_url": "http://local:11434",
-                        "model": "qwen3:8b",
-                        "api": "ollama",
-                    },
-                ],
+                endpoints=[_endpoint("gemini-2.5-flash"), _endpoint("qwen3:8b", api="ollama", index=1)],
                 messages=[{"role": "user", "content": "Hallo"}],
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -1206,14 +844,7 @@ def test_a_rejected_request_names_the_host_answer() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             await chat(
-                endpoints=[
-                    {
-                        "base_url": "https://generativelanguage.example/openai",
-                        "model": "gemini-3.5-flash-lite",
-                        "api": "openai",
-                        "api_key": "key",
-                    }
-                ],
+                endpoints=[_endpoint("gemini-3.5-flash-lite")],
                 messages=[{"role": "user", "content": "Hallo"}],
                 run_tool=lambda name, arguments: _no_tool(name, arguments),
                 client=client,
@@ -1274,18 +905,12 @@ def test_a_large_query_result_keeps_its_rows_when_trimmed() -> None:
     assert parsed["total"] == 500
 
 
-def _endpoint_tools(monkeypatch, primary_answers, fallback_records):
+def _endpoint_tools(primary_answers, fallback_records):
     """Drive one turn with a failing primary and a recording fallback."""
-    import avior_mediamanagement.chat as module
-
-    async def fake_preferred(_http, endpoints, *_args, **_kwargs):
-        return list(endpoints)
-
-    monkeypatch.setattr(module, "_preferred", fake_preferred)
     state = {"primary_calls": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.host == "primary":
+        if json.loads(request.content)["model"] == "chat-0":
             index = state["primary_calls"]
             state["primary_calls"] += 1
             if index < len(primary_answers):
@@ -1300,9 +925,9 @@ def _endpoint_tools(monkeypatch, primary_answers, fallback_records):
     return httpx.MockTransport(handler), state
 
 
-def test_a_fallback_without_query_never_sees_the_tool(monkeypatch) -> None:
+def test_a_fallback_without_query_never_sees_the_tool() -> None:
     records: list[dict] = []
-    transport, _state = _endpoint_tools(monkeypatch, [], records)
+    transport, _state = _endpoint_tools([], records)
 
     async def run_tool(_name, _arguments):
         return {"total": 1}
@@ -1311,18 +936,8 @@ def test_a_fallback_without_query_never_sees_the_tool(monkeypatch) -> None:
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
                 endpoints=[
-                    {
-                        "base_url": "http://primary/v1",
-                        "model": "strong",
-                        "api": "openai",
-                        "allow_queries": True,
-                    },
-                    {
-                        "base_url": "http://fallback/v1",
-                        "model": "small",
-                        "api": "openai",
-                        "allow_queries": False,
-                    },
+                    _endpoint("strong", allow_queries=True),
+                    _endpoint("small", index=1, allow_queries=False),
                 ],
                 messages=[{"role": "user", "content": "Wie viele Krimis ab 2015?"}],
                 run_tool=run_tool,
@@ -1338,7 +953,7 @@ def test_a_fallback_without_query_never_sees_the_tool(monkeypatch) -> None:
     assert "lookup" in names
 
 
-def test_a_fallback_keeps_query_when_the_turn_already_used_it(monkeypatch) -> None:
+def test_a_fallback_keeps_query_when_the_turn_already_used_it() -> None:
     tool_call = httpx.Response(
         200,
         json={
@@ -1362,7 +977,7 @@ def test_a_fallback_keeps_query_when_the_turn_already_used_it(monkeypatch) -> No
         },
     )
     records: list[dict] = []
-    transport, state = _endpoint_tools(monkeypatch, [tool_call], records)
+    transport, state = _endpoint_tools([tool_call], records)
     calls: list[tuple[str, dict]] = []
 
     async def run_tool(name, arguments):
@@ -1373,18 +988,8 @@ def test_a_fallback_keeps_query_when_the_turn_already_used_it(monkeypatch) -> No
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
                 endpoints=[
-                    {
-                        "base_url": "http://primary/v1",
-                        "model": "strong",
-                        "api": "openai",
-                        "allow_queries": True,
-                    },
-                    {
-                        "base_url": "http://fallback/v1",
-                        "model": "small",
-                        "api": "openai",
-                        "allow_queries": False,
-                    },
+                    _endpoint("strong", allow_queries=True),
+                    _endpoint("small", index=1, allow_queries=False),
                 ],
                 messages=[{"role": "user", "content": "Wie viele?"}],
                 run_tool=run_tool,
@@ -1466,13 +1071,7 @@ def test_a_mediathek_question_without_a_tool_call_is_sent_back_once() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[
-                    {
-                        "base_url": "http://model/v1",
-                        "model": "small",
-                        "api": "openai",
-                    }
-                ],
+                endpoints=[_endpoint("small")],
                 messages=[
                     {
                         "role": "user",
@@ -1513,14 +1112,7 @@ def test_hosted_model_keeps_history_when_stale_ollama_num_ctx_is_configured() ->
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[
-                    {
-                        "base_url": "http://hosted/v1",
-                        "model": "nvidia/nemotron",
-                        "api": "openai",
-                        "num_ctx": 512,
-                    }
-                ],
+                endpoints=[_endpoint("nvidia/nemotron", num_ctx=512)],
                 messages=[
                     {
                         "role": "user",
@@ -1549,50 +1141,14 @@ def test_hosted_model_keeps_history_when_stale_ollama_num_ctx_is_configured() ->
     assert messages[-1]["content"] == "Bitte nochmals prüfen"
 
 
-def test_a_host_that_answers_after_a_short_timeout_is_not_listed_as_skipped() -> None:
-    calls = 0
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise httpx.ReadTimeout("slow first try", request=request)
-        return httpx.Response(
-            200,
-            json={"choices": [{"message": {"content": "Fertig.", "tool_calls": []}}]},
-        )
-
-    async def run() -> dict[str, object]:
-        transport = httpx.MockTransport(handler)
-        async with httpx.AsyncClient(transport=transport) as client:
-            return await chat(
-                endpoints=[
-                    {
-                        "base_url": "http://model/v1",
-                        "model": "m",
-                        "api": "openai",
-                        "timeout_seconds": 1.0,
-                        "slow_timeout_seconds": 1.0,
-                    }
-                ],
-                messages=[{"role": "user", "content": "Hallo"}],
-                run_tool=lambda name, arguments: _no_tool(name, arguments),
-                client=client,
-            )
-
-    result = asyncio.run(run())
-
-    assert result["reply"] == "Fertig."
-    assert result["skipped"] == []
-
-
 def test_gemini_is_not_handed_foreign_tool_history_after_a_timeout() -> None:
+    from avior_mediamanagement.chat import ChatUnavailable
     primary_calls = 0
     gemini_calls = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal primary_calls, gemini_calls
-        if "generativelanguage.googleapis.com" in request.url.host:
+        if json.loads(request.content)["model"] == "chat-1":
             gemini_calls += 1
             return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}]})
         primary_calls += 1
@@ -1619,21 +1175,7 @@ def test_gemini_is_not_handed_foreign_tool_history_after_a_timeout() -> None:
                     ]
                 },
             )
-        if primary_calls == 2:
-            raise httpx.ReadTimeout("slow primary", request=request)
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "content": "Antwort vom primären Host.",
-                            "tool_calls": [],
-                        }
-                    }
-                ]
-            },
-        )
+        raise httpx.ReadTimeout("slow primary", request=request)
 
     async def run_tool(_name: str, _arguments: dict[str, object]) -> dict[str, object]:
         return {"total": 2, "rows": []}
@@ -1642,31 +1184,16 @@ def test_gemini_is_not_handed_foreign_tool_history_after_a_timeout() -> None:
         transport = httpx.MockTransport(handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await chat(
-                endpoints=[
-                    {
-                        "base_url": "http://primary/v1",
-                        "model": "nvidia/nemotron",
-                        "api": "openai",
-                        "timeout_seconds": 1.0,
-                        "slow_timeout_seconds": 1.0,
-                    },
-                    {
-                        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-                        "model": "gemini-3.5-flash-lite",
-                        "api": "openai",
-                    },
-                ],
+                endpoints=[_endpoint("nvidia/nemotron"), _endpoint("gemini-3.5-flash-lite", index=1)],
                 messages=[{"role": "user", "content": "Welche Spielfilme?"}],
                 run_tool=run_tool,
                 client=client,
             )
 
-    result = asyncio.run(run())
-
-    assert result["reply"] == "Antwort vom primären Host."
-    assert primary_calls == 3
+    with pytest.raises(ChatUnavailable):
+        asyncio.run(run())
+    assert primary_calls == 2
     assert gemini_calls == 0
-    assert result["skipped"] == []
 
 
 def test_a_trimmed_series_result_keeps_the_newest_recordings() -> None:
@@ -1694,8 +1221,8 @@ def test_a_trimmed_series_result_keeps_the_newest_recordings() -> None:
     assert parsed["newest_recorded"][0]["episode_in_season"] == 4
 
 
-@pytest.mark.parametrize("native", [False, True])
-def test_stream_assembles_tools_before_dispatch_and_emits_text_immediately(monkeypatch, native):
+@pytest.mark.parametrize("api", ["openai", "ollama"])
+def test_stream_assembles_tools_before_dispatch_and_emits_text_immediately(monkeypatch, api):
     import avior_mediamanagement.chat as module
 
     events, metrics, executions = [], [], []
@@ -1703,39 +1230,30 @@ def test_stream_assembles_tools_before_dispatch_and_emits_text_immediately(monke
 
     class Stream(httpx.AsyncByteStream):
         async def __aiter__(self):
-            def chunk(message, done=False):
-                if native:
-                    return (json.dumps({"message": message, "done": done, "eval_count": 4}) + "\n").encode()
-                data = {"choices": [{"delta": message}], "usage": {"total_tokens": 4}}
-                return f"data: {json.dumps(data)}\n\n".encode()
+            def chunk(message):
+                return f"data: {json.dumps({'choices': [{'delta': message}]})}\n\n".encode()
 
             if not executions:
-                if native:
-                    yield chunk({"tool_calls": [{"function": {"name": "mediathek_search",
-                                                            "arguments": {"q": "Test"}}}]})
-                else:
-                    yield chunk({"tool_calls": [{"index": 0, "id": "abc", "type": "function",
-                                                 "function": {"name": "mediathek_search",
-                                                              "arguments": '{"q":'}}]})
-                    yield chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"Test"}'}}]})
+                yield chunk({"tool_calls": [{"index": 0, "id": "abc", "type": "function",
+                                             "function": {"name": "mediathek_search", "arguments": '{"q":'}}]})
+                yield chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"Test"}'}}]})
             else:
                 yield chunk({"content": "Ein "})
                 assert {"type": "delta", "text": "Ein "} in events
                 yield chunk({"content": "Angebot."})
-            yield chunk({}, True)
-            if not native:
-                yield b"data: [DONE]\n\n"
+            yield b'data: {"choices":[],"usage":{"total_tokens":4}}\n\n'
+            yield b"data: [DONE]\n\n"
 
     def handler(request):
-        if request.method == "GET":
-            return httpx.Response(200, json={"models": [{"name": "stream"}]})
+        assert str(request.url) == SERVICE + "/chat/completions"
         payload = json.loads(request.content)
         assert payload["stream"]
+        assert payload["model"] == "chat-0"
         assert {t["function"]["name"] for t in payload["tools"]} == {"mediathek_search", "ask_clarification"}
         if executions:
-            assert payload["messages"][-1]["tool_name" if native else "tool_call_id"] == (
-                "mediathek_search" if native else "abc"
-            )
+            assert payload["messages"][-1]["tool_call_id"] == "abc"
+            args = payload["messages"][-2]["tool_calls"][0]["function"]["arguments"]
+            assert json.loads(args) == {"q": "Test"}
         return httpx.Response(200, stream=Stream())
 
     async def execute(name, args):
@@ -1745,7 +1263,7 @@ def test_stream_assembles_tools_before_dispatch_and_emits_text_immediately(monke
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await chat(
-                endpoints=[{"api": "ollama" if native else "openai", "base_url": "http://stream", "model": "stream"}],
+                endpoints=[_endpoint("stream", api=api)],
                 messages=[{"role": "user", "content": "Suche Test in der Mediathek"}],
                 run_tool=execute, client=client, emit=events.append,
             )
@@ -1776,7 +1294,7 @@ def test_restricted_tools_are_not_dispatched_or_exposed(tool, args):
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await chat(
-                endpoints=[{"base_url": "http://restricted", "model": "m"}],
+                endpoints=[_endpoint()],
                 messages=[{"role": "user", "content": "Bitte prüfen"}],
                 run_tool=lambda *_: pytest.fail("unauthorized dispatch"), client=client,
                 allowed_tools={"query", "service_status"}, emit=events.append,
@@ -1789,13 +1307,9 @@ def test_restricted_tools_are_not_dispatched_or_exposed(tool, args):
 def test_switched_protocol_keeps_history_and_reports_actual_endpoint(monkeypatch):
     import avior_mediamanagement.chat as module
 
-    hosts = [{"base_url": "http://hosted", "model": "large"},
-             {"base_url": "http://local", "model": "small", "api": "ollama", "num_ctx": 512}]
+    hosts = [_endpoint("small", api="ollama", num_ctx=512), _endpoint("large", index=1)]
     history = [{"role": "user", "content": "früher"}, {"role": "assistant", "content": "ja"},
                {"role": "user", "content": "aktuell"}]
-    async def order(*args):
-        return hosts[::-1]
-    monkeypatch.setattr(module, "_preferred", order)
     metrics = []
     monkeypatch.setattr(module.llm_metrics, "record", lambda *a, **kw: metrics.append(kw))
     ticks = iter([100.0, 104.0])
@@ -1803,14 +1317,14 @@ def test_switched_protocol_keeps_history_and_reports_actual_endpoint(monkeypatch
 
     def handler(request):
         messages = json.loads(request.content)["messages"]
-        if request.url.host == "local":
+        if json.loads(request.content)["model"] == "chat-0":
             assert messages[1] == history[-1]
             if messages[-1]["role"] == "tool":
-                assert messages[-1]["tool_name"] == "service_status"
-                raise httpx.ReadTimeout("busy")
-            return httpx.Response(200, json={"message": {"tool_calls": [
-                {"function": {"name": "service_status", "arguments": {}}}
-            ]}})
+                assert messages[-1]["tool_call_id"] == "call-abc"
+                return httpx.Response(504)
+            return _completion(calls=[{
+                "id": "call-abc", "function": {"name": "service_status", "arguments": "{}"},
+            }])
         assert messages[1:4] == history
         call = messages[-2]["tool_calls"][0]
         assert call["id"] == messages[-1]["tool_call_id"]
@@ -1841,7 +1355,7 @@ def test_repeated_calls_do_not_leak_internal_results():
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await chat(endpoints=[{"base_url": "http://repeat", "model": "repeat"}],
+            return await chat(endpoints=[_endpoint("repeat")],
                               messages=[{"role": "user", "content": "Status?"}],
                               run_tool=execute, client=client)
 
@@ -1882,7 +1396,7 @@ def test_pool_reuses_connections_without_replaying_provider_cookies(monkeypatch)
     async def run():
         try:
             for _ in range(2):
-                assert await json_content({"base_url": "https://pool", "model": "m"}, []) == "ok"
+                assert await json_content(_endpoint(), []) == "ok"
         finally:
             await close_clients()
 
@@ -1904,7 +1418,7 @@ def test_stream_fallback_hides_unsupported_mediathek_claims():
 
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            return await chat(endpoints=[{"base_url": "http://plain", "model": "plain"}],
+            return await chat(endpoints=[_endpoint("plain")],
                               messages=[{"role": "user", "content": "Mediathek?"}],
                               run_tool=_no_tool, client=client, emit=events.append)
 
@@ -1925,7 +1439,7 @@ def test_query_disabled_at_host_blocks_even_valid_model_request():
     async def run():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await chat(
-                endpoints=[{"base_url": "http://small", "model": "small", "allow_queries": False}],
+                endpoints=[_endpoint("small", allow_queries=False)],
                 messages=[{"role": "user", "content": "Welche Timer?"}],
                 run_tool=lambda *_: pytest.fail("disabled query dispatched"), client=client,
             )

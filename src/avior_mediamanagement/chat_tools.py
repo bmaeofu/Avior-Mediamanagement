@@ -752,12 +752,12 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
             # A capable model may filter and group the service's own rows; a
             # small one writes worse filters than the fixed procedures, so the
             # operator switches this per instance.
-            chat_config = service.config.llm.chat
-            if chat_config is None or not chat_config.allow_queries:
+            chat_config = await asyncio.to_thread(lambda: service.config.llm.chat)
+            if not chat_config.allow_queries:
                 return {
                     "error": (
-                        "Die freie Abfrage ist für diese Instanz abgeschaltet "
-                        "(LLM_CHAT_ALLOW_QUERIES). Nutze die festen Werkzeuge."
+                        "Die freie Abfrage ist für diese Instanz abgeschaltet. "
+                        "Nutze die festen Werkzeuge."
                     )
                 }
             source = str(arguments.get("source") or "").strip()

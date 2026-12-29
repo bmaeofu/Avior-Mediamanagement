@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from . import chat, zen_models
+from . import chat
 from .auth import ROLE_ADMIN, ROLE_RO, User
 from .direct_chat import direct_answer
 
@@ -137,12 +137,12 @@ def register_chat(app: FastAPI, service, auth, dispatch, chat_endpoints) -> None
         thread = await load(payload.chat_id, user) if payload.chat_id else None
         chat_id = thread.chat_id if thread else uuid.uuid4().hex
         config = service.config
-        settings = config.llm.chat
+        settings = await asyncio.to_thread(lambda: config.llm.chat)
         allowed = allowed_chat_tools(user)
-        if settings is None or not settings.allow_queries:
+        if not settings.allow_queries:
             allowed.discard('query')
         tools = _turn_tools(dispatch, user, allowed)
-        previous = thread.messages[-config.llm.history_messages:] if thread else ()
+        previous = thread.messages[-settings.history_messages:] if thread and settings.history_messages else ()
         history = [vars(message) for message in previous]
         message = {'role': 'user', 'content': question}
 
@@ -154,27 +154,18 @@ def register_chat(app: FastAPI, service, auth, dispatch, chat_endpoints) -> None
             result = await direct_answer(question, history, tools, allowed, now)
             if result is None:
                 endpoints = [entry for entry in await asyncio.to_thread(chat_endpoints, config)
-                             if entry['api'] != 'decisions']
+                             if chat.is_chat_endpoint(entry)]
                 if not endpoints:
                     raise HTTPException(400, 'Kein Chat-Modell konfiguriert.')
                 try:
                     result = await chat.chat(
                         endpoints=endpoints, messages=[*history, message], run_tool=tools,
-                        result_chars=config.llm.result_chars, history=config.llm.history_messages,
+                        result_chars=settings.result_chars, history=settings.history_messages,
                         allow_queries='query' in allowed, allowed_tools=allowed, emit=emit, now=now,
-                        timeout=settings.timeout_seconds if settings else 30.0,
-                        slow_timeout=settings.slow_timeout_seconds if settings else 90.0,
-                        preference=settings.preference if settings else 'configured',
-                        ready_timeout=settings.ready_timeout_seconds if settings else 5.0,
-                        load_timeout=settings.load_timeout_seconds if settings else 15.0,
                         path_exists=service.path_exists,
                     )
                 except (chat.ChatUnavailable, httpx.HTTPError) as exc:
                     raise HTTPException(502, 'Kein Chat-Modell hat geantwortet. Bitte erneut versuchen.') from exc
-                served = result.get('served_by') or {}
-                fallback = settings.fallback if settings else None
-                if fallback and fallback.model == 'auto' and served.get('base_url') == fallback.base_url and served.get('model'):
-                    zen_models.remember_success(fallback.base_url, served['model'])
             if not str(result.get('reply') or '').strip():
                 raise HTTPException(502, 'Leere Antwort. Bitte erneut versuchen.')
             result['took_seconds'] = round(time.perf_counter() - started, 2)

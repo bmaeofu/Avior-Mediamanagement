@@ -3,13 +3,16 @@ from __future__ import annotations
 import re
 from datetime import time
 from pathlib import Path, PurePosixPath
-from typing import Literal, Mapping
+from threading import Lock
+from time import monotonic
+from typing import Any, Literal, Mapping
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import httpx
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
-from pydantic import SecretStr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, ValidationError
+from pydantic import field_validator, model_validator
 
 
 class ConfigError(ValueError):
@@ -495,155 +498,99 @@ class TimerConfig(StrictModel):
         return value
 
 
-class LlmConfig(StrictModel):
-    enabled: bool = False
-    base_url: str | None = None
-    model: str | None = None
-    # Second endpoint, used when the first one cannot answer. A local model on
-    # another host is often the only thing that still responds when the primary
-    # host is busy.
-    fallback_base_url: str | None = None
-    fallback_model: str | None = None
-    minimum_confidence: float | None = Field(default=None, ge=0, le=1)
-    # The chat tab needs a model that calls tools and writes German prose;
-    # classification only needs a decide-yes-or-no model. `chat` is its own
-    # block because primary and fallback often are different hosts with
-    # different models - and only the native Ollama API can set the context per
-    # request, which a small fallback instance needs.
-    chat: "ChatConfig | None" = None
-    # Separate model for classification/decision tasks (genre prefill). Falls
-    # back to `chat` when unset, so existing deployments keep working.
-    decision: "ChatConfig | None" = None
-    # Genre prompt for OpenAI/Ollama only. `{genres}` is replaced by
-    # the canonical list and `{items}` by the numbered entries.
-    genre_prompt: str | None = None
-    # Measured against the running instance: the system prompt alone is ~3,000
-    # tokens and the tool schemas another ~1,500, so an 8k window had ~3,700 left
-    # for history and a tool result. Thirty messages plus 6,000 characters of
-    # result overflowed it, and Ollama truncates silently - the model then answers
-    # from half a payload ("episode 334 - Schadensbegrenzung").
-    result_chars: int = Field(default=4000, ge=500, le=20000)
-    # How many messages of a continued conversation travel with the next turn.
-    # The whole thread is sent by the client; this bound exists because the
-    # context window is finite and a long chat plus a tool result would overflow.
-    history_messages: int = Field(default=12, ge=2, le=200)
+class ChatConfig(BaseModel):
+    """Application options only. An unavailable service cannot authorize queries."""
 
-    @model_validator(mode="after")
-    def validate_enabled_settings(self) -> "LlmConfig":
-        if self.enabled and (not self.base_url or not self.model or self.minimum_confidence is None):
-            raise ValueError("enabled LLM requires base_url, model, and minimum_confidence")
-        return self
-
-
-class ChatEndpoint(StrictModel):
-    base_url: str
-    model: str
-    # "openai" posts to /chat/completions, "ollama" to the native /api/chat.
-    # Only the native API honours num_ctx per request.
-    api: Literal["openai", "ollama", "decisions"] = "openai"
-    # Bearer token for an OpenAI-compatible host (Gemini's compatibility API,
-    # a hosted gateway). A local Ollama needs none.
-    api_key: str | None = None
-    # Budgets of this host; None inherits the chat's. A hosted model answers in
-    # seconds, a local one on a long list query may need the full minute.
-    timeout_seconds: float | None = Field(default=None, gt=0, le=600)
-    slow_timeout_seconds: float | None = Field(default=None, gt=0, le=900)
-    # Optional Decisions API rate limits (requests/minute, tokens/minute,
-    # requests/day). None uses the free-tier guards in app.py.
-    rpm_limit: int | None = Field(default=None, ge=1)
-    tpm_limit: int | None = Field(default=None, ge=1)
-    rpd_limit: int | None = Field(default=None, ge=1)
-    # Context window for this request; None keeps the model's own default.
-    # Only used with api: ollama.
-    num_ctx: int | None = Field(default=None, ge=512, le=131072)
-    # How much a reasoning model may think before it answers. "none" sends
-    # think: false to the native API and reasoning_effort: none to the
-    # OpenAI-compatible one - the shared library does the same for its plot
-    # comparison. None keeps the model's default.
-    reasoning: Literal["none", "minimal", "low", "medium", "high", "enabled"] | None = None
-    # Whether this host may start a free-form `query`. None inherits the
-    # chat's flag. A fallback that did not start the turn must not begin a
-    # query: the measured small model wrote broken JSON and answered the
-    # correction with prose. Set via LLM_CHAT_FALLBACK_ALLOW_QUERIES.
-    allow_queries: bool | None = None
-
-
-class ChatConfig(StrictModel):
-    base_url: str | None = None
-    model: str | None = None
-    api: Literal["openai", "ollama", "decisions"] = "openai"
-    # Bearer token of the primary host; the fallback carries its own.
-    api_key: str | None = None
-    # "configured" tries the primary first and the fallback only when it fails;
-    # "fastest" reorders by readiness, which suits two local instances but
-    # starves a hosted primary in favour of a warm local one.
+    model_config = ConfigDict(frozen=True)
     preference: Literal["configured", "fastest"] = "configured"
-    # Whether the chat may run its own filtered/grouped queries over the
-    # library, the EPG decisions and the timers (fields are allow-listed). A
-    # capable model profits; a small one writes worse filters than a fixed
-    # procedure, so every instance decides via LLM_CHAT_ALLOW_QUERIES.
-    allow_queries: bool = True
-    num_ctx: int | None = Field(default=None, ge=512, le=131072)
-    reasoning: Literal["none", "minimal", "low", "medium", "high", "enabled"] | None = None
-    fallback: ChatEndpoint | None = None
-    # Optional Decisions API rate limits (requests/minute, tokens/minute,
-    # requests/day). None uses the free-tier guards in app.py.
-    rpm_limit: int | None = Field(default=None, ge=1)
-    tpm_limit: int | None = Field(default=None, ge=1)
-    rpd_limit: int | None = Field(default=None, ge=1)
-    # The first attempt against each endpoint may take this long. An average
-    # answer finishes in under ten seconds; a host that has not answered after
-    # thirty is either busy or cold, and the next endpoint is tried. Only when
-    # every endpoint missed the short budget does the long one apply - a list of
-    # a hundred films legitimately needs a minute.
-    # Reasoning is off by design (see `reasoning`), so the largest measured
-    # question - a hundred films over seven days - needs about a minute. Ninety
-    # seconds covers it with margin; anything above that is a hung host.
-    # The readiness question ("ready?") must be answered inside this window. An
-    # idle host answers in well under a second; five seconds separates that from
-    # a host that is loading a model or busy with another generation.
+    allow_queries: bool = False
+    result_chars: int = Field(default=4000, ge=500, le=20000)
+    history_messages: int = Field(default=12, ge=2, le=200)
     ready_timeout_seconds: float = Field(default=5.0, gt=0, le=120)
-    # When no host has the model loaded, the first one is told to load it. A 3.9 GB
-    # quantisation took 13 s; fifteen leaves room and is still bounded.
     load_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
-    timeout_seconds: float = Field(default=30.0, gt=0, le=600)
-    slow_timeout_seconds: float = Field(default=90.0, gt=0, le=900)
 
-    @model_validator(mode="after")
-    def validate_endpoint(self) -> "ChatConfig":
-        if bool(self.base_url) != bool(self.model):
-            raise ValueError("chat needs both base_url and model, or neither")
-        if self.fallback is not None:
-            inherited = {
-                name: getattr(self, name)
-                for name in (
-                    "reasoning", "timeout_seconds", "slow_timeout_seconds",
-                    "rpm_limit", "tpm_limit", "rpd_limit",
-                )
-                if getattr(self.fallback, name) is None and getattr(self, name) is not None
-            }
-            if inherited:
-                return self.model_copy(
-                    update={"fallback": self.fallback.model_copy(update=inherited)}
-                )
-        return self
 
-    def primary(self) -> ChatEndpoint | None:
-        if not self.base_url or not self.model:
-            return None
-        return ChatEndpoint(
-            base_url=self.base_url,
-            model=self.model,
-            api=self.api,
-            api_key=self.api_key,
-            num_ctx=self.num_ctx,
-            reasoning=self.reasoning,
-            timeout_seconds=self.timeout_seconds,
-            slow_timeout_seconds=self.slow_timeout_seconds,
-            rpm_limit=self.rpm_limit,
-            tpm_limit=self.tpm_limit,
-            rpd_limit=self.rpd_limit,
-        )
+class _ServiceEndpoint(BaseModel):
+    """Only public routing metadata may cross the service boundary."""
+
+    id: str = Field(min_length=1)
+    api: str = Field(min_length=1)
+    model: str = Field(min_length=1)
+    fallback: bool = False
+    allow_queries: bool | None = None
+    timeout_seconds: float | None = None
+    typed: bool | None = None
+    num_ctx: int | None = None
+
+
+class _ServiceConfig(BaseModel):
+    chat: list[_ServiceEndpoint] = Field(default_factory=list)
+    decision: list[_ServiceEndpoint] = Field(default_factory=list)
+    decision_configured: bool = False
+    regex: list[_ServiceEndpoint] = Field(default_factory=list)
+    chat_options: ChatConfig = ChatConfig()
+    enabled: bool = False
+    minimum_confidence: float | None = Field(default=None, ge=0, le=1)
+    genre_prompt: str | None = None
+
+
+_service_refresh = Lock()
+
+
+class LlmConfig(StrictModel):
+    service_url: str = ""
+    _snapshot: tuple[str, float, dict[str, Any]] | None = PrivateAttr(default=None)
+
+    def __eq__(self, other: object) -> bool:
+        # Discovery cache updates must not trigger a configuration reload.
+        return isinstance(other, LlmConfig) and self.service_url == other.service_url
+
+    @field_validator("service_url")
+    @classmethod
+    def normalize_service_url(cls, value: str) -> str:
+        value = value.strip().rstrip("/")
+        try:
+            url = httpx.URL(value)
+        except httpx.InvalidURL:
+            return ""
+        if url.scheme not in {"http", "https"} or not url.host or url.userinfo or url.query or url.fragment:
+            return ""
+        return value
+
+    def service_config(self) -> dict[str, Any]:
+        """Lazy, synchronous discovery. Treat the cached snapshot as read-only."""
+        if not self.service_url:
+            return {}
+        with _service_refresh:
+            snapshot = self._snapshot
+            if snapshot and snapshot[0] == self.service_url and monotonic() < snapshot[1]:
+                return snapshot[2]
+            try:
+                response = httpx.get(f"{self.service_url}/v1/config", timeout=2.0, trust_env=False)
+                response.raise_for_status()
+                settings = _ServiceConfig.model_validate_json(response.content)
+                data = settings.model_dump(exclude_none=True)
+            except (httpx.HTTPError, ValidationError):
+                # Never reuse expired endpoints if discovery fails.
+                data = {}
+            self._snapshot = (self.service_url, monotonic() + (15 if data else 2), data)
+            return data
+
+    @property
+    def chat(self) -> ChatConfig:
+        return ChatConfig.model_validate(self.service_config().get("chat_options", {}))
+
+    @property
+    def enabled(self) -> bool:
+        return self.service_config().get("enabled", False)
+
+    @property
+    def minimum_confidence(self) -> float | None:
+        return self.service_config().get("minimum_confidence")
+
+    @property
+    def genre_prompt(self) -> str | None:
+        return self.service_config().get("genre_prompt")
 
 
 class PlayTarget(StrictModel):
@@ -851,7 +798,7 @@ class AppConfig(StrictModel):
     quality: QualityConfig
     timer: TimerConfig
     metadata: MetadataConfig = MetadataConfig()
-    llm: LlmConfig = LlmConfig()
+    llm: LlmConfig = Field(default_factory=LlmConfig, exclude=True)
     avior_go: AviorGoConfig = AviorGoConfig()
     maintenance: MaintenanceConfig = MaintenanceConfig()
     auth: AuthConfig = AuthConfig()
@@ -900,121 +847,8 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
         server["password"] = env["DVBMS_PASS"]
     data["server"] = server
 
-    # LLM endpoints are deployment configuration and come from the process
-    # environment only. A stale YAML llm block is ignored on purpose: if it
-    # were merged, a missing environment variable would silently fall back to
-    # an old model or endpoint. The legacy classifier keeps its own env
-    # switches (LLM_ENABLED/LLM_MINIMUM_CONFIDENCE plus OLLAMA_*).
-    llm: dict[str, object] = {}
-    if env.get("OLLAMA_BASE_URL"):
-        llm["base_url"] = env["OLLAMA_BASE_URL"]
-    if env.get("OLLAMA_MODEL"):
-        llm["model"] = env["OLLAMA_MODEL"]
-    if env.get("OLLAMA_BASE_URL_FALLBACK"):
-        llm["fallback_base_url"] = env["OLLAMA_BASE_URL_FALLBACK"]
-    if env.get("OLLAMA_MODEL_FALLBACK"):
-        llm["fallback_model"] = env["OLLAMA_MODEL_FALLBACK"]
-    enabled = (env.get("LLM_ENABLED") or "").strip().lower()
-    if enabled in {"1", "true", "yes", "on"}:
-        llm["enabled"] = True
-    elif enabled in {"0", "false", "no", "off"}:
-        llm["enabled"] = False
-    if value := (env.get("LLM_MINIMUM_CONFIDENCE") or "").strip():
-        llm["minimum_confidence"] = value
-
-    def endpoint_env(prefix: str, *, decisions: bool = False) -> dict[str, object]:
-        def setting(name: str) -> str:
-            return (env.get(prefix + name) or "").strip()
-
-        endpoint: dict[str, object] = {}
-        for name in (
-            "BASE_URL", "MODEL", "API", "API_KEY", "NUM_CTX",
-            "TIMEOUT_SECONDS", "SLOW_TIMEOUT_SECONDS",
-        ):
-            if value := setting(name):
-                endpoint[name.lower()] = value
-        # Tuning defaults (including Compose's FALLBACK_ALLOW_QUERIES) do
-        # not designate a second host or a second model.
-        if prefix.endswith("FALLBACK_") and not ("base_url" in endpoint or "model" in endpoint):
-            return {}
-        if decisions:
-            for name in ("RPM", "TPM", "RPD"):
-                if value := setting(name):
-                    endpoint[name.lower() + "_limit"] = value
-        elif value := setting("ALLOW_QUERIES"):
-            endpoint["allow_queries"] = value
-        effort = setting("REASONING_EFFORT").lower()
-        think = setting("THINK").lower()
-        if effort:
-            endpoint["reasoning"] = effort
-        elif think in {"false", "0", "no", "off"}:
-            endpoint["reasoning"] = "none"
-        elif think in {"true", "1", "yes", "on"}:
-            # Explicit native Ollama switch, not an OpenAI effort level.
-            endpoint["reasoning"] = "enabled"
-        return endpoint
-
-    chat = endpoint_env("LLM_CHAT_")
-    for name in ("READY_TIMEOUT_SECONDS", "LOAD_TIMEOUT_SECONDS", "ORDER"):
-        if value := (env.get("LLM_CHAT_" + name) or "").strip():
-            chat["preference" if name == "ORDER" else name.lower()] = value
-    for name in ("RESULT_CHARS", "HISTORY_MESSAGES"):
-        if value := (env.get("LLM_CHAT_" + name) or "").strip():
-            llm[name.lower()] = value
-    if fallback := endpoint_env("LLM_CHAT_FALLBACK_"):
-        chat["fallback"] = fallback
-    if chat:
-        llm["chat"] = chat
-
-    decision = endpoint_env("LLM_DECISION_", decisions=True)
-    decision_fallback = endpoint_env("LLM_DECISION_FALLBACK_", decisions=True)
-    # A decision model configured without an explicit endpoint inherits the
-    # chat's host (README: base_url/model fall back to chat). Gemini Decision
-    # models live on the dedicated Decisions API, not on the OpenAI-compatible
-    # endpoint, so their model name selects that protocol and its default host.
-    if decision:
-        if not decision.get("api") and str(decision.get("model") or "").startswith(
-            "gemini-decision-"
-        ):
-            decision["api"] = "decisions"
-        if not decision.get("base_url"):
-            if decision.get("api") == "decisions":
-                decision["base_url"] = "https://generativelanguage.googleapis.com/v1beta"
-            elif chat.get("base_url"):
-                decision["base_url"] = chat["base_url"]
-            elif llm.get("base_url"):
-                decision["base_url"] = llm["base_url"]
-        if not decision.get("model") and chat.get("model"):
-            decision["model"] = chat["model"]
-        if not decision.get("api_key") and chat.get("api_key"):
-            decision["api_key"] = chat["api_key"]
-    if decision_fallback:
-        if not decision_fallback.get("api") and str(
-            decision_fallback.get("model") or ""
-        ).startswith("gemini-decision-"):
-            decision_fallback["api"] = "decisions"
-        if not decision_fallback.get("base_url"):
-            if decision_fallback.get("api") == "decisions":
-                decision_fallback["base_url"] = (
-                    "https://generativelanguage.googleapis.com/v1beta"
-                )
-            elif decision.get("base_url"):
-                decision_fallback["base_url"] = decision["base_url"]
-            elif chat.get("base_url"):
-                decision_fallback["base_url"] = chat["base_url"]
-        if not decision_fallback.get("model") and decision.get("model"):
-            decision_fallback["model"] = decision["model"]
-        if not decision_fallback.get("api_key"):
-            if decision.get("api_key"):
-                decision_fallback["api_key"] = decision["api_key"]
-            elif chat.get("api_key"):
-                decision_fallback["api_key"] = chat["api_key"]
-        decision["fallback"] = decision_fallback
-    if decision:
-        llm["decision"] = decision
-    if value := (env.get("LLM_GENRE_PROMPT") or "").strip():
-        llm["genre_prompt"] = value
-    data["llm"] = llm
+    # Never merge a stale YAML provider or service address into deployment settings.
+    data["llm"] = {"service_url": env.get("LLM_SERVICE_URL") or ""}
 
     try:
         return AppConfig.model_validate(data)

@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 import yaml
-from movie_metadata import llm_provider
+from avior_mediamanagement.config import LlmConfig
 
 pytestmark = pytest.mark.slow
 from avior_mediamanagement.registry import ManagedTimer, TimerOperation, timer_signature
@@ -959,23 +959,18 @@ def test_decisions_discrepancy_batch_reads_noul_probabilities(monkeypatch) -> No
                 }
             }
 
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, headers=None, timeout=None, **kwargs):
         assert json["questions"]["1__fits"]["type"] == "noul"
         assert json["questions"]["2__fits"]["type"] == "noul"
-        assert "XML-Metadatendatei" in json["input"]
-        assert ".txt/.log" in json["input"]
-        assert "Metadaten-Teil aus der Beschreibung" in json["input"]
-        assert "Sidecar" not in json["input"]
+        assert "XML-Metadatendatei" in json["input_text"]
+        assert ".txt/.log" in json["input_text"]
+        assert "Metadaten-Teil aus der Beschreibung" in json["input_text"]
+        assert "Sidecar" not in json["input_text"]
         return FakeResponse()
 
-    monkeypatch.setattr(llm_provider.requests, "post", fake_post)
+    monkeypatch.setattr(httpx, "post", fake_post)
     result = app_module._decisions_discrepancy_batch(
-        {
-            "base_url": "https://generativelanguage.googleapis.com/v1beta",
-            "model": "gemini-decision-2",
-            "api": "decisions",
-            "api_key": "test-key",
-        },
+        {"api": "systemone", "typed": True, "base_url": "http://llm-service:8643/v1", "service_id": "fallback", "model": "nemotron"},
         ["Film A", "Film B"],
     )
     assert result == {1: "fits", 2: "mismatch"}
@@ -1068,8 +1063,8 @@ def test_scrape_recommendation_job_caches_results(monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
 
     service = _recommendation_service(monkeypatch, "Film A", "Film B", "Film C")
-    primary = {"api": "decisions", "base_url": "https://one.test", "model": "first"}
-    fallback = {"api": "decisions", "base_url": "https://two.test", "model": "second"}
+    primary = {"typed": True, "service_id": "first", "api": "decisions", "base_url": "https://one.test", "model": "first"}
+    fallback = {"typed": True, "service_id": "second", "api": "decisions", "base_url": "https://two.test", "model": "second"}
     calls = []
 
     def answer(endpoint, text, questions, **_kwargs):
@@ -1110,7 +1105,7 @@ def test_scrape_recommendation_job_retries_missing_but_not_explicit_unknown(monk
     import avior_mediamanagement.app as app_module
 
     service = _recommendation_service(monkeypatch, "A", "B", "C", "D", "E")
-    primary = {"api": "decisions", "base_url": "https://one.test", "model": "first"}
+    primary = {"typed": True, "service_id": "first", "api": "decisions", "base_url": "https://one.test", "model": "first"}
     fallback = dict(primary, model="second")
     calls = []
 
@@ -1141,7 +1136,7 @@ def test_scrape_recommendation_job_provider_errors_do_not_cache(monkeypatch) -> 
     import avior_mediamanagement.app as app_module
 
     service = _recommendation_service(monkeypatch, "A")
-    primary = {"api": "decisions", "base_url": "https://one.test", "model": "first"}
+    primary = {"typed": True, "service_id": "first", "api": "decisions", "base_url": "https://one.test", "model": "first"}
     fallback = dict(primary, model="second")
     calls = []
 
@@ -4405,26 +4400,6 @@ def test_a_save_with_a_stale_revision_is_refused(tmp_path: Path) -> None:
     assert fresh.json()["revision"] not in (None, "", revision)
 
 
-def test_the_model_endpoints_come_from_the_environment(tmp_path: Path) -> None:
-    """The stack holds the endpoints; the policy document does not."""
-    from avior_mediamanagement.config import load_config
-
-    config_path = tmp_path / "config.yaml"
-    write_config(config_path)
-    cfg = load_config(
-        config_path,
-        {
-            "OLLAMA_BASE_URL": "http://192.168.178.65:11434/v1",
-            "OLLAMA_MODEL": "qwen2.5-coder:3b",
-            "OLLAMA_BASE_URL_FALLBACK": "http://192.168.178.75:11435/v1",
-            "OLLAMA_MODEL_FALLBACK": "qwen2.5-coder:3b",
-        },
-    )
-
-    assert cfg.llm.base_url == "http://192.168.178.65:11434/v1"
-    assert cfg.llm.model == "qwen2.5-coder:3b"
-    assert cfg.llm.fallback_base_url == "http://192.168.178.75:11435/v1"
-    assert cfg.llm.fallback_model == "qwen2.5-coder:3b"
 
 
 def test_a_wrapped_pattern_is_unwrapped() -> None:
@@ -4438,10 +4413,10 @@ def test_a_wrapped_pattern_is_unwrapped() -> None:
     assert _pattern_candidates("regex: \\bdoku\\w*") == ["\\bdoku\\w*"]
 
 
-def test_the_pattern_assistant_sets_temperature_and_keep_alive_per_call(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Both are application policy: they belong on the request, not the server."""
+def test_the_pattern_assistant_uses_the_service_regex_route(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(LlmConfig, "service_config", lambda self: {
+        "regex": [{"id": "legacy", "api": "openai", "model": "qwen"}]
+    })
     import json
     import types
 
@@ -4455,10 +4430,7 @@ def test_the_pattern_assistant_sets_temperature_and_keep_alive_per_call(
         client=FakeDvbms(),
         library_scanner=empty_library,
         start_scheduler=False,
-        environment={
-            "OLLAMA_BASE_URL": "http://ollama.test/v1",
-            "OLLAMA_MODEL": "qwen2.5-coder:3b",
-        },
+        environment={"LLM_SERVICE_URL": "http://llm-service:8643"},
     )
 
     sent: list[dict] = []
@@ -4505,7 +4477,7 @@ def test_the_pattern_assistant_sets_temperature_and_keep_alive_per_call(
     assert response.status_code == 200, response.json()
     assert response.json()["pattern"] == "\\b(wildes madagaskar|artenvielfalt)\\b"
     assert sent[0]["temperature"] == 0.2
-    assert sent[0]["keep_alive"] == "15m"
+    assert sent[0]["model"] == "legacy"
 
 
 def test_a_config_save_keeps_the_file_mode_of_the_share(tmp_path: Path) -> None:
@@ -5443,19 +5415,17 @@ def test_an_unreachable_avior_database_is_reported_as_error(tmp_path: Path) -> N
 # --- the film database ---------------------------------------------------------
 
 
-def _movie_db_app(tmp_path: Path, *, require_auth: bool = True, with_chat: bool = False):
+def _movie_db_app(tmp_path: Path, *, require_auth: bool = True, with_chat=None):
     """The app with the login gate, and a film database replaced by a mock."""
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
     environment = {"ADMIN_PASSWORD": "startpasswort-1"}
     if with_chat:
-        environment.update(
-            {
-                "LLM_CHAT_BASE_URL": "https://chat.test/v1",
-                "LLM_CHAT_MODEL": "test-model",
-                "LLM_CHAT_API": "openai",
-            }
-        )
+        environment["LLM_SERVICE_URL"] = "http://llm-service:8643"
+        with_chat.setattr(LlmConfig, "service_config", lambda self: {
+            "chat": [{"id": "chat-1", "model": "test-model", "api": "openai"}],
+            "chat_options": {"allow_queries": True},
+        })
     app = _app_factory(
         config_path,
         tmp_path / "state",
@@ -5757,7 +5727,7 @@ def test_series_rating_prefill_endpoint_runs_in_background(
     import time
     from types import SimpleNamespace
 
-    app, _seen = _movie_db_app(tmp_path, with_chat=True)
+    app, _seen = _movie_db_app(tmp_path, with_chat=monkeypatch)
     service = app.state.timer_service
     calls: list[str] = []
 
@@ -5920,7 +5890,7 @@ def test_series_rating_endpoint_fetches_once_and_caches(tmp_path: Path, monkeypa
 def test_title_suggestions_retry_invalid_json_only_on_configured_chat_hosts(tmp_path, monkeypatch):
     import avior_mediamanagement.app as app_module
 
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     endpoints = [{"model": "one", "api": "openai"}, {"model": "two", "api": "ollama"}]
     monkeypatch.setattr(app_module, "chat_endpoints", lambda config, **kwargs: endpoints)
     calls = []
@@ -6179,7 +6149,7 @@ def test_chat_mediathek_search_passes_topic_and_filters(
     import json
     import avior_mediamanagement.app as app_module
 
-    app, _seen = _movie_db_app(tmp_path, with_chat=True)
+    app, _seen = _movie_db_app(tmp_path, with_chat=monkeypatch)
     captured: dict[str, object] = {}
 
     async def fake_search(base_url: str, query: str, **kwargs):
@@ -6316,7 +6286,7 @@ def test_mediathek_facet_alternatives_intersect_before_paging(tmp_path, monkeypa
 def test_mediathek_days_are_local_in_both_seasons_and_validate_like_chat(tmp_path, monkeypatch):
     import avior_mediamanagement.app as app_module
 
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     timestamps = ["2027-01-01T23:10:00+00:00", "2027-07-01T22:10:00+00:00"]
 
     async def search(_base, _query, **kwargs):
@@ -6441,7 +6411,7 @@ def test_chat_library_search_passes_every_media_library_filter(
     import avior_mediamanagement.app as app_module
     import avior_mediamanagement.procedures as procedures_module
 
-    app, _seen = _movie_db_app(tmp_path, with_chat=True)
+    app, _seen = _movie_db_app(tmp_path, with_chat=monkeypatch)
     captured: dict[str, object] = {}
     original = procedures_module.library_search
 
@@ -6539,7 +6509,7 @@ def _indexed_movies(service, root: Path, names: list[str]) -> list[str]:
 def test_library_and_chat_filter_by_resolved_personal_marks(tmp_path, monkeypatch):
     import avior_mediamanagement.app as app_module
 
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
     service = app.state.timer_service
     chat_results = []
 
@@ -6613,7 +6583,7 @@ def test_chat_film_db_search_uses_filters_marks_and_user_headers(
     import json
     import avior_mediamanagement.app as app_module
 
-    app, _seen = _movie_db_app(tmp_path, with_chat=True)
+    app, _seen = _movie_db_app(tmp_path, with_chat=monkeypatch)
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -6821,19 +6791,19 @@ def test_the_tmdb_rating_filter_accepts_only_the_zero_to_ten_scale(
     assert asyncio.run(run()) == [400, 400, 400, 200]
 
 
-def test_recommendations_require_native_decisions(tmp_path):
+def test_recommendations_require_native_decisions(tmp_path, monkeypatch):
     import avior_mediamanagement.app as app_module
 
     endpoint = {"base_url": "https://provider.test/v1", "model": "same"}
     for api in ("openai", "ollama", None):
         assert app_module._configured_decision_endpoint({**endpoint, "api": api}) is None
-    native = {**endpoint, "api": "decisions"}
+    native = {**endpoint, "api": "decisions", "typed": True, "service_id": "first"}
     identity = app_module._provider_identity(native)
     assert identity == app_module._provider_identity(app_module._configured_decision_endpoint(native))
     for change in ({"api": "openai"}, {"model": "other"}, {"base_url": "https://other.test"}):
         assert identity != app_module._provider_identity({**native, **change})
 
-    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
 
     async def scenario(web):
         await web.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
@@ -6845,200 +6815,25 @@ def test_recommendations_require_native_decisions(tmp_path):
     asyncio.run(_run(app, scenario))
 
 
-def test_decision_endpoints_use_decision_model_and_fall_back_to_chat(tmp_path: Path) -> None:
-    import yaml
+def test_decision_endpoints_follow_service_order_and_restrict_catalog_jobs(tmp_path, monkeypatch):
+    from avior_mediamanagement.app import chat_endpoints, decision_endpoints
+    from avior_mediamanagement.config import load_config
 
-    from avior_mediamanagement.app import decision_endpoints
-    from avior_mediamanagement.config import AppConfig
-
-    config_path = tmp_path / "config.yaml"
-    write_config(config_path)
-    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    data["llm"]["chat"] = {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
-        "api": "openai",
-    }
-    config = AppConfig.model_validate(data)
-    assert [entry["model"] for entry in decision_endpoints(config)] == ["gemini-2.5-flash"]
-
-    data["llm"]["decision"] = {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-decision-2",
-        "api": "openai",
-        "api_key": "decision-key",
-        "fallback": {
-            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-            "model": "gemini-decision-1",
-            "api": "openai",
-            "api_key": "fallback-key",
-        },
-    }
-    config = AppConfig.model_validate(data)
-    endpoints = decision_endpoints(config)
-    assert [entry["model"] for entry in endpoints] == [
-        "gemini-decision-2",
-        "gemini-decision-1",
-    ]
-    assert endpoints[0]["api_key"] == "decision-key"
-    assert endpoints[1]["api_key"] == "fallback-key"
-
-
-def test_auto_fallback_expands_into_free_model_endpoints(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """auto tries the first catalog model; a remembered winner comes first."""
-    import yaml
-
-    from avior_mediamanagement import zen_models
-    from avior_mediamanagement.app import chat_endpoints
-    from avior_mediamanagement.config import AppConfig
-
-    monkeypatch.setattr(
-        zen_models,
-        "fetch_free_models",
-        lambda base_url, api_key=None, timeout=10.0: ["big-pickle", "hy4-flash-free"],
-    )
-    zen_models._success.clear()
-    config_path = tmp_path / "config.yaml"
-    write_config(config_path)
-    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    data["llm"]["chat"] = {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
-        "api": "openai",
-        "fallback": {
-            "base_url": "https://opencode.ai/zen/v1",
-            "model": "auto",
-            "api": "openai",
-            "api_key": "oc_sk-test",
-        },
-    }
-    config = AppConfig.model_validate(data)
-
-    endpoints = chat_endpoints(config)
-    assert [entry["model"] for entry in endpoints] == [
-        "gemini-2.5-flash",
-        "big-pickle",
-        "hy4-flash-free",
-    ]
-    assert all(entry["api_key"] == "oc_sk-test" for entry in endpoints[1:])
-    assert [entry["model"] for entry in chat_endpoints(config, for_job=True)] == [
-        "gemini-2.5-flash", "big-pickle",
-    ]
-
-    zen_models.remember_success("https://opencode.ai/zen/v1", "hy4-flash-free")
-    endpoints = chat_endpoints(config)
-    assert [entry["model"] for entry in endpoints] == [
-        "gemini-2.5-flash",
-        "hy4-flash-free",
-        "big-pickle",
-    ]
-
-
-def test_an_explicit_fallback_keeps_its_model_first(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """Only auto rotates away from the configured model after a failure."""
-    import yaml
-
-    from avior_mediamanagement import zen_models
-    from avior_mediamanagement.app import chat_endpoints
-    from avior_mediamanagement.config import AppConfig
-
-    monkeypatch.setattr(
-        zen_models,
-        "fetch_free_models",
-        lambda base_url, api_key=None, timeout=10.0: ["big-pickle", "hy4-flash-free"],
-    )
-    zen_models._success.clear()
-    zen_models.remember_success("https://opencode.ai/zen/v1", "big-pickle")
-    config_path = tmp_path / "config.yaml"
-    write_config(config_path)
-    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    data["llm"]["chat"] = {
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "model": "gemini-2.5-flash",
-        "api": "openai",
-        "fallback": {
-            "base_url": "https://opencode.ai/zen/v1",
-            "model": "hy4-flash-free",
-            "api": "openai",
-            "api_key": "oc_sk-test",
-        },
-    }
-    config = AppConfig.model_validate(data)
-
-    assert [entry["model"] for entry in chat_endpoints(config)] == [
-        "gemini-2.5-flash",
-        "hy4-flash-free",
-        "big-pickle",
-    ]
-    monkeypatch.setattr(zen_models, "fetch_free_models", lambda *_: pytest.fail("unexpected catalog"))
-    from avior_mediamanagement.app import decision_endpoints
-
-    assert [entry["model"] for entry in decision_endpoints(config)] == [
-        "gemini-2.5-flash", "hy4-flash-free",
-    ]
-
-
-def test_auto_fallback_remembers_the_model_that_answered(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """A successful turn makes its free model first for the next turn."""
-    import yaml
-    from fastapi.testclient import TestClient
-
-    from avior_mediamanagement import app as app_module
-    from avior_mediamanagement import zen_models
-
-    monkeypatch.setattr(
-        zen_models,
-        "fetch_free_models",
-        lambda base_url, api_key=None, timeout=10.0: ["big-pickle", "hy4-flash-free"],
-    )
-    zen_models._success.clear()
-    config_path = tmp_path / "config.yaml"
-    write_config(config_path)
-    app = app_factory(
-        config_path,
-        tmp_path / "state",
-        client=FakeDvbms(),
-        library_scanner=empty_library,
-        start_scheduler=False,
-        environment={
-            "LLM_CHAT_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
-            "LLM_CHAT_MODEL": "gemini-2.5-flash",
-            "LLM_CHAT_API": "openai",
-            "LLM_CHAT_FALLBACK_BASE_URL": "https://opencode.ai/zen/v1",
-            "LLM_CHAT_FALLBACK_MODEL": "auto",
-            "LLM_CHAT_FALLBACK_API": "openai",
-            "LLM_CHAT_FALLBACK_API_KEY": "oc_sk-test",
-        },
-    )
-
-    async def fake_chat(**_kwargs):
-        return {
-            "reply": "Antwort",
-            "tool_calls": [],
-            "took_seconds": 0.1,
-            "served_by": {
-                "base_url": "https://opencode.ai/zen/v1",
-                "model": "hy4-flash-free",
-                "api": "openai",
-            },
-            "skipped": [],
-        }
-
-    monkeypatch.setattr(app_module.chat_module, "chat", fake_chat)
-
-    with TestClient(app) as web:
-        response = web.post(
-            "/api/chat", json={"messages": [{"role": "user", "content": "Hallo"}]}
-        )
-
-    assert response.status_code == 200
-    assert zen_models.remembered_model("https://opencode.ai/zen/v1") == "hy4-flash-free"
+    path = tmp_path / "config.yaml"
+    write_config(path)
+    config = load_config(path, {"LLM_SERVICE_URL": "http://gateway"})
+    catalog = {"chat": [
+        {"id": name, "model": name, "api": "openai", "fallback": name != "primary"}
+        for name in ("primary", "free1", "free2")
+    ]}
+    monkeypatch.setattr(LlmConfig, "service_config", lambda self: catalog)
+    assert [row["model"] for row in chat_endpoints(config)] == ["primary", "free1", "free2"]
+    assert [row["model"] for row in decision_endpoints(config)] == ["primary", "free1"]
+    catalog["decision_configured"] = True
+    assert decision_endpoints(config) == []
+    catalog["decision"] = [{"id": "d", "api": "systemone", "model": "nemotron", "typed": True}]
+    route, = decision_endpoints(config)
+    assert route["base_url"] == "http://gateway/v1" and route["service_id"] == "d"
 
 
 def test_genre_prefill_refreshes_library_and_series_without_rescan(tmp_path, monkeypatch):
@@ -7240,8 +7035,8 @@ def test_genre_prefill_retries_only_missing_and_caches_actual_provider(tmp_path,
     import avior_mediamanagement.app as app_module
 
     service, written = _genre_job(tmp_path, monkeypatch, "A", "B", "C")
-    primary = {"api": "decisions", "base_url": "https://model", "model": "m"}
-    fallback = {**primary, "api": "ollama"}
+    primary = {"typed": True, "service_id": "first", "api": "decisions", "base_url": "https://model", "model": "m"}
+    fallback = {"service_id": "second", "api": "ollama", "base_url": "https://model", "model": "m"}
     calls = []
 
     def decisions(endpoint, text, questions, label):
@@ -7340,23 +7135,18 @@ def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
 
     captured: dict[str, object] = {}
 
-    def fake_post(url, json=None, headers=None, timeout=None):
+    def fake_post(url, json=None, headers=None, timeout=None, **kwargs):
         captured.update(url=url, json=json, headers=headers)
         return FakeResponse()
 
-    monkeypatch.setattr(llm_provider.requests, "post", fake_post)
+    monkeypatch.setattr(httpx, "post", fake_post)
     result = app_module._decisions_genre_batch(
-        {
-            "base_url": "https://generativelanguage.googleapis.com/v1beta",
-            "model": "gemini-decision-2",
-            "api": "decisions",
-            "api_key": "test-key",
-        },
+        {"api": "systemone", "typed": True, "base_url": "http://llm-service:8643/v1", "service_id": "fallback", "model": "nemotron"},
         ["Film: X"],
     )
     assert result == {1: ["Krimi", "Drama"]}
-    assert str(captured["url"]).endswith("/v1beta/decisions")
-    assert captured["headers"]["x-goog-api-key"] == "test-key"
+    assert str(captured["url"]).endswith("/v1/decisions")
+    assert captured["json"]["id"] == "fallback" and not captured["headers"]
     assert "1__g4" in captured["json"]["questions"]
 
 
@@ -7368,16 +7158,11 @@ def test_decisions_genre_batch_returns_none_on_http_error(monkeypatch) -> None:
         text = "bad decision request"
 
     monkeypatch.setattr(
-        llm_provider.requests, "post", lambda *args, **kwargs: FakeResponse()
+        httpx, "post", lambda *args, **kwargs: FakeResponse()
     )
     assert (
         app_module._decisions_genre_batch(
-            {
-                "base_url": "https://generativelanguage.googleapis.com/v1beta",
-                "model": "gemini-decision-2",
-                "api": "decisions",
-                "api_key": "test-key",
-            },
+            {"api": "systemone", "typed": True, "base_url": "http://llm-service:8643/v1", "service_id": "fallback", "model": "nemotron"},
             ["Film: X"],
         )
         is None

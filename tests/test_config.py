@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from unittest.mock import Mock
 
+import httpx
 import pytest
 import yaml
 
@@ -290,24 +292,15 @@ def test_a_broken_regex_condition_is_rejected() -> None:
 
 
 def test_the_stack_passes_every_environment_variable_the_loader_reads() -> None:
-    """A stack variable that compose does not list never reaches the container.
-
-    The service reads the model endpoints from its process environment, so the
-    compose file must forward them; otherwise the assistant stays "not
-    configured" no matter what the operator enters in Komodo.
-    """
+    """Komodo forwards the service location, never individual providers."""
     compose = yaml.safe_load((Path(__file__).resolve().parents[1] / "compose.yaml").read_text(encoding="utf-8"))
     environment = compose["services"]["avior-mediamanagement"]["environment"]
 
-    for name in (
-        "DVBMS_USER",
-        "DVBMS_PASS",
-        "OLLAMA_BASE_URL",
-        "OLLAMA_MODEL",
-        "OLLAMA_BASE_URL_FALLBACK",
-        "OLLAMA_MODEL_FALLBACK",
-    ):
+    for name in ("DVBMS_USER", "DVBMS_PASS", "LLM_SERVICE_URL"):
         assert name in environment, f"compose.yaml does not forward {name}"
+    assert {name for name in environment if name.startswith(("LLM_", "OLLAMA_"))} == {
+        "LLM_SERVICE_URL"
+    }
 
 
 def test_each_platform_gets_its_own_link() -> None:
@@ -377,278 +370,93 @@ def test_a_windows_share_gets_backslashes_throughout() -> None:
     ]
 
 
-def test_the_stack_environment_sets_the_chat_limits(tmp_path) -> None:
-    """Komodo sets these; unused names in the environment are silent traps."""
-    import shutil
-
-    from avior_mediamanagement.config import load_config
-
-    config = tmp_path / "config.yaml"
-    shutil.copy("config.example.yaml", config)
-
-    loaded = load_config(
-        config,
-        {
-            "LLM_CHAT_BASE_URL": "http://a:11434",
-            "LLM_CHAT_MODEL": "qwen3:8b",
-            "LLM_CHAT_RESULT_CHARS": "4000",
-            "LLM_CHAT_HISTORY_MESSAGES": "12",
-            "LLM_CHAT_THINK": "false",
-        },
-    )
-
-    assert loaded.llm.result_chars == 4000
-    assert loaded.llm.history_messages == 12
-    assert loaded.llm.chat is not None
-    assert loaded.llm.chat.model == "qwen3:8b"
-    assert loaded.llm.chat.reasoning == "none"
-
-
-@pytest.mark.parametrize("prefix", ["LLM_CHAT_", "LLM_DECISION_"])
-def test_tuning_options_do_not_create_a_fallback(tmp_path, prefix) -> None:
-    config = write_config(tmp_path, valid_config())
-    llm = load_config(config, {
-        prefix + "BASE_URL": "http://primary:11434",
-        prefix + "MODEL": "local",
-        prefix + "REASONING_EFFORT": "none",
-        prefix + "FALLBACK_SLOW_TIMEOUT_SECONDS": "120",
-        "LLM_CHAT_FALLBACK_ALLOW_QUERIES": "false",  # Compose default
-    }).llm
-    hosts = llm.chat if prefix == "LLM_CHAT_" else llm.decision
-    assert hosts is not None
-    assert hosts.fallback is None
-
-
-@pytest.mark.parametrize("prefix", ["LLM_CHAT_", "LLM_DECISION_"])
-def test_fallback_inherits_budgets_but_can_enable_ollama_thinking(tmp_path, prefix) -> None:
-    config = write_config(tmp_path, valid_config())
-    llm = load_config(config, {
-        prefix + "BASE_URL": "http://primary:11434",
-        prefix + "MODEL": "primary",
-        prefix + "REASONING_EFFORT": "none",
-        prefix + "TIMEOUT_SECONDS": "14",
-        prefix + "SLOW_TIMEOUT_SECONDS": "72",
-        prefix + "FALLBACK_BASE_URL": "http://fallback:11434",
-        prefix + "FALLBACK_MODEL": "small",
-        prefix + "FALLBACK_API": "ollama",
-        prefix + "FALLBACK_THINK": "true",
-        prefix + "FALLBACK_NUM_CTX": "8192",
-    }).llm
-    hosts = llm.chat if prefix == "LLM_CHAT_" else llm.decision
-    assert hosts is not None and hosts.fallback is not None
-    assert hosts.fallback.timeout_seconds == 14
-    assert hosts.fallback.slow_timeout_seconds == 72
-    assert hosts.fallback.reasoning == "enabled"
-    assert hosts.fallback.num_ctx == 8192
-
-
-def test_decision_fallback_overrides_only_its_own_limits(tmp_path) -> None:
-    config = write_config(tmp_path, valid_config())
-    decision = load_config(config, {
-        "LLM_DECISION_MODEL": "gemini-decision-2",
-        "LLM_DECISION_RPM": "12",
-        "LLM_DECISION_TPM": "8000",
-        "LLM_DECISION_RPD": "90",
-        "LLM_DECISION_TIMEOUT_SECONDS": "10",
-        "LLM_DECISION_FALLBACK_MODEL": "gemini-decision-1",
-        "LLM_DECISION_FALLBACK_TPM": "4000",
-    }).llm.decision
-    assert decision is not None and decision.fallback is not None
-    assert decision.fallback.rpm_limit == 12
-    assert decision.fallback.tpm_limit == 4000
-    assert decision.fallback.rpd_limit == 90
-    assert decision.fallback.timeout_seconds == 10
-
-
-def test_decision_model_env_overrides_and_fallback(tmp_path) -> None:
-    import shutil
-
-    from avior_mediamanagement.config import load_config
-
-    config = tmp_path / "config.yaml"
-    shutil.copy("config.example.yaml", config)
-
-    loaded = load_config(
-        config,
-        {
-            "LLM_DECISION_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
-            "LLM_DECISION_MODEL": "gemini-decision-2",
-            "LLM_DECISION_API": "openai",
-            "LLM_DECISION_API_KEY": "test-key",
-            "LLM_DECISION_REASONING_EFFORT": "none",
-            "LLM_DECISION_FALLBACK_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
-            "LLM_DECISION_FALLBACK_MODEL": "gemini-decision-1",
-            "LLM_DECISION_FALLBACK_API": "openai",
-            "LLM_GENRE_PROMPT": "Custom {genres} :: {items}",
-            "LLM_DECISION_RPM": "200",
-            "LLM_DECISION_TPM": "50000",
-            "LLM_DECISION_RPD": "10000",
-            "LLM_DECISION_FALLBACK_RPM": "180",
-            "LLM_DECISION_FALLBACK_TPM": "45000",
-            "LLM_DECISION_FALLBACK_RPD": "9000",
-        },
-    )
-
-    assert loaded.llm.decision is not None
-    assert loaded.llm.decision.model == "gemini-decision-2"
-    assert loaded.llm.decision.api_key == "test-key"
-    assert loaded.llm.decision.reasoning == "none"
-    assert loaded.llm.decision.rpm_limit == 200
-    assert loaded.llm.decision.tpm_limit == 50000
-    assert loaded.llm.decision.rpd_limit == 10000
-    assert loaded.llm.decision.fallback is not None
-    assert loaded.llm.decision.fallback.model == "gemini-decision-1"
-    assert loaded.llm.decision.fallback.reasoning == "none"
-    assert loaded.llm.decision.fallback.rpm_limit == 180
-    assert loaded.llm.decision.fallback.tpm_limit == 45000
-    assert loaded.llm.decision.fallback.rpd_limit == 9000
-    assert loaded.llm.genre_prompt == "Custom {genres} :: {items}"
-
-
-def test_decision_model_alone_uses_the_decisions_endpoint(tmp_path) -> None:
-    """A Gemini Decision model name selects the Decisions API and its host."""
-    import shutil
-
-    from avior_mediamanagement.config import load_config
-
-    config = tmp_path / "config.yaml"
-    shutil.copy("config.example.yaml", config)
-
-    loaded = load_config(
-        config,
-        {
-            "LLM_DECISION_MODEL": "gemini-decision-2",
-            "LLM_DECISION_REASONING_EFFORT": "none",
-            "LLM_DECISION_FALLBACK_MODEL": "gemini-decision-1",
-        },
-    )
-
-    assert loaded.llm.decision is not None
-    assert loaded.llm.decision.model == "gemini-decision-2"
-    assert loaded.llm.decision.api == "decisions"
-    assert loaded.llm.decision.base_url == "https://generativelanguage.googleapis.com/v1beta"
-    assert loaded.llm.decision.fallback is not None
-    assert loaded.llm.decision.fallback.model == "gemini-decision-1"
-    assert loaded.llm.decision.fallback.api == "decisions"
-    assert (
-        loaded.llm.decision.fallback.base_url
-        == "https://generativelanguage.googleapis.com/v1beta"
-    )
-
-
-def test_yaml_llm_is_ignored_and_env_is_the_only_source(tmp_path) -> None:
+def test_no_llm_service_ignores_stale_yaml_and_provider_environment(tmp_path, monkeypatch) -> None:
     data = valid_config()
-    data["llm"] = {
-        "enabled": True,
-        "base_url": "http://yaml:11434",
-        "model": "yaml-model",
-        "minimum_confidence": 0.9,
-        "chat": {"base_url": "http://yaml:11434", "model": "yaml-chat", "api": "ollama"},
-    }
-    config_path = write_config(tmp_path, data)
+    data["llm"] = {"service_url": "http://stale", "enabled": True}
+    get = Mock()
+    monkeypatch.setattr(httpx, "get", get)
+    llm = load_config(write_config(tmp_path, data), {
+        "LLM_SERVICE_URL": "  ",
+        "LLM_ENABLED": "true",
+        "OLLAMA_BASE_URL": "http://legacy",
+        "OLLAMA_MODEL": "legacy",
+        "LLM_MINIMUM_CONFIDENCE": "0.5",
+        "LLM_CHAT_API_KEY": "ignored",
+        "LLM_GENRE_PROMPT": "ignored",
+    }).llm
 
-    ignored = load_config(config_path, {})
-    assert ignored.llm.enabled is False
-    assert ignored.llm.base_url is None
-    assert ignored.llm.model is None
-    assert ignored.llm.minimum_confidence is None
-    assert ignored.llm.chat is None
+    assert not llm.service_url
+    assert llm.service_config() == {}
+    assert not llm.enabled and llm.minimum_confidence is None
+    assert not llm.chat.allow_queries and not llm.genre_prompt
+    get.assert_not_called()
 
-    loaded = load_config(
-        config_path,
-        {
-            "LLM_CHAT_BASE_URL": "http://env:11434",
-            "LLM_CHAT_MODEL": "env-chat",
-            "LLM_CHAT_READY_TIMEOUT_SECONDS": "7",
-            "LLM_CHAT_LOAD_TIMEOUT_SECONDS": "21",
-            "LLM_ENABLED": "true",
-            "OLLAMA_BASE_URL": "http://legacy:11434",
-            "OLLAMA_MODEL": "legacy-model",
-            "LLM_MINIMUM_CONFIDENCE": "0.6",
+
+@pytest.mark.parametrize("address", ["not-a-url", "http://user:pass@service", "http://service?key=x"])
+def test_invalid_or_credentialed_service_address_disables_discovery(tmp_path, address) -> None:
+    llm = load_config(write_config(tmp_path, valid_config()), {"LLM_SERVICE_URL": address}).llm
+    assert llm.service_url == ""
+
+
+def test_service_options_are_lazy_and_cached_but_not_serialized(tmp_path, monkeypatch) -> None:
+    url = "http://service:8000/proxy/v1/config"
+    endpoint = {"id": "chat-0", "api": "openai", "model": "large", "fallback": False}
+    decision = {"id": "decision-0", "api": "systemone", "model": "small", "typed": True, "fallback": False}
+    get = Mock(return_value=httpx.Response(200, request=httpx.Request("GET", url), json={
+        "chat": [{**endpoint, "base_url": "http://provider", "api_key": "private"}],
+        "decision": [decision],
+        "regex": [endpoint],
+        "chat_options": {
+            "allow_queries": True, "preference": "fastest", "result_chars": 6500,
+            "history_messages": 6, "ready_timeout_seconds": 4, "load_timeout_seconds": 22,
         },
-    )
-    assert loaded.llm.chat is not None
-    assert loaded.llm.chat.base_url == "http://env:11434"
-    assert loaded.llm.chat.model == "env-chat"
-    assert loaded.llm.chat.ready_timeout_seconds == 7
-    assert loaded.llm.chat.load_timeout_seconds == 21
-    assert loaded.llm.enabled is True
-    assert loaded.llm.base_url == "http://legacy:11434"
-    assert loaded.llm.model == "legacy-model"
-    assert loaded.llm.minimum_confidence == 0.6
+        "enabled": True, "minimum_confidence": 0.75, "genre_prompt": "{genres}: {items}",
+    }))
+    monkeypatch.setattr(httpx, "get", get)
+    config = load_config(write_config(tmp_path, valid_config()), {
+        "LLM_SERVICE_URL": "  http://service:8000/proxy/// ",
+    })
+    llm = config.llm
+    assert llm.service_url == "http://service:8000/proxy"
+    get.assert_not_called()
+
+    assert llm.service_config()["chat"] == [endpoint]
+    assert llm == type(llm)(service_url=llm.service_url)
+    assert llm.service_config()["decision"] == [decision]
+    assert llm.service_config()["regex"] == [endpoint]
+    assert llm.chat.allow_queries and llm.chat.preference == "fastest"
+    assert llm.chat.result_chars == 6500 and llm.chat.history_messages == 6
+    assert llm.chat.ready_timeout_seconds == 4 and llm.chat.load_timeout_seconds == 22
+    assert llm.enabled and llm.minimum_confidence == 0.75
+    assert llm.genre_prompt == "{genres}: {items}"
+    assert "llm" not in config.model_dump(mode="json")
+    get.assert_called_once()
+    assert get.call_args.args == (url,)
+    assert 0 < get.call_args.kwargs["timeout"] <= 5
 
 
-def test_the_fallback_inherits_the_reasoning_switch(tmp_path) -> None:
-    """One setting, every host: a fallback that thinks for a minute is a surprise."""
-    import shutil
+@pytest.mark.parametrize("failure", [
+    httpx.ConnectError("unavailable"),
+    httpx.Response(503, request=httpx.Request("GET", "http://service/v1/config")),
+    httpx.Response(200, request=httpx.Request("GET", "http://service/v1/config"), text="{"),
+    httpx.Response(200, request=httpx.Request("GET", "http://service/v1/config"), json={"chat": 1}),
+])
+def test_refresh_failure_drops_stale_config_and_recovers(tmp_path, monkeypatch, failure) -> None:
+    now = 0.0
+    monkeypatch.setattr("avior_mediamanagement.config.monotonic", lambda: now)
+    response = httpx.Response(200, request=httpx.Request("GET", "http://service/v1/config"),
+                              json={"enabled": True, "minimum_confidence": 0.9})
+    get = Mock(side_effect=[response, failure, response])
+    monkeypatch.setattr(httpx, "get", get)
+    llm = load_config(write_config(tmp_path, valid_config()), {"LLM_SERVICE_URL": "http://service"}).llm
 
-    from avior_mediamanagement.config import load_config
-
-    config = tmp_path / "config.yaml"
-    shutil.copy("config.example.yaml", config)
-
-    loaded = load_config(
-        config,
-        {
-            "LLM_CHAT_BASE_URL": "http://a:11434",
-            "LLM_CHAT_MODEL": "qwen3:8b",
-            "LLM_CHAT_API": "ollama",
-            "LLM_CHAT_REASONING_EFFORT": "none",
-            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
-            "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b-iq3_m",
-            "LLM_CHAT_FALLBACK_API": "ollama",
-        },
-    )
-
-    assert loaded.llm.chat is not None
-    assert loaded.llm.chat.reasoning == "none"
-    assert loaded.llm.chat.fallback is not None
-    assert loaded.llm.chat.fallback.reasoning == "none"
-
-
-def test_an_explicit_fallback_setting_wins(tmp_path) -> None:
-    import shutil
-
-    from avior_mediamanagement.config import load_config
-
-    config = tmp_path / "config.yaml"
-    shutil.copy("config.example.yaml", config)
-
-    loaded = load_config(
-        config,
-        {
-            "LLM_CHAT_BASE_URL": "http://a:11434",
-            "LLM_CHAT_MODEL": "qwen3:8b",
-            "LLM_CHAT_REASONING_EFFORT": "none",
-            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
-            "LLM_CHAT_FALLBACK_MODEL": "m",
-            "LLM_CHAT_FALLBACK_REASONING_EFFORT": "low",
-        },
-    )
-
-    assert loaded.llm.chat.fallback.reasoning == "low"
-
-
-def test_the_fallback_honours_a_think_switch_of_its_own(tmp_path) -> None:
-    import shutil
-
-    from avior_mediamanagement.config import load_config
-
-    config = tmp_path / "config.yaml"
-    shutil.copy("config.example.yaml", config)
-
-    loaded = load_config(
-        config,
-        {
-            "LLM_CHAT_BASE_URL": "http://a:11434",
-            "LLM_CHAT_MODEL": "qwen3:8b",
-            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
-            "LLM_CHAT_FALLBACK_MODEL": "m",
-            "LLM_CHAT_FALLBACK_THINK": "false",
-        },
-    )
-
-    assert loaded.llm.chat.fallback.reasoning == "none"
+    assert llm.enabled
+    now += 60
+    assert llm.service_config() == {}
+    assert not llm.enabled and llm.minimum_confidence is None
+    assert get.call_count == 2
+    now += 60
+    assert llm.enabled
 
 
 def test_every_pool_folder_is_one_task_with_its_own_archive(tmp_path: Path) -> None:
@@ -712,74 +520,3 @@ maintenance:
 
     with pytest.raises(ConfigError):
         load_config(config)
-
-
-def test_the_chat_can_be_steered_entirely_from_the_environment(tmp_path) -> None:
-    """Komodo sets env vars, not YAML: Gemini primary, local Ollama fallback."""
-    import shutil
-
-    from avior_mediamanagement.config import load_config
-
-    config = tmp_path / "config.yaml"
-    shutil.copy("config.example.yaml", config)
-
-    loaded = load_config(
-        config,
-        {
-            "LLM_CHAT_BASE_URL": "https://generativelanguage.googleapis.com/v1beta/openai",
-            "LLM_CHAT_MODEL": "gemini-2.5-flash",
-            "LLM_CHAT_API": "openai",
-            "LLM_CHAT_API_KEY": "gemini-key",
-            "LLM_CHAT_FALLBACK_BASE_URL": "http://local:11434",
-            "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b",
-            "LLM_CHAT_FALLBACK_API": "ollama",
-            "LLM_CHAT_FALLBACK_NUM_CTX": "16384",
-            "LLM_CHAT_TIMEOUT_SECONDS": "20",
-            "LLM_CHAT_FALLBACK_TIMEOUT_SECONDS": "120",
-        },
-    )
-
-    chat = loaded.llm.chat
-    assert chat is not None
-    assert chat.base_url == "https://generativelanguage.googleapis.com/v1beta/openai"
-    assert chat.model == "gemini-2.5-flash"
-    assert chat.api == "openai"
-    assert chat.api_key == "gemini-key"
-    assert chat.fallback is not None
-    assert chat.fallback.base_url == "http://local:11434"
-    assert chat.fallback.model == "qwen3:8b"
-    assert chat.fallback.api == "ollama"
-    assert chat.fallback.num_ctx == 16384
-    assert chat.fallback.api_key is None
-    # The free-form query procedure is on by default; one env var switches it
-    # off for an instance whose model writes filters worse than the fixed tools.
-    assert chat.allow_queries is True
-    switched_off = load_config(
-        config,
-        {
-            "LLM_CHAT_BASE_URL": "http://a:11434",
-            "LLM_CHAT_MODEL": "qwen3:8b",
-            "LLM_CHAT_ALLOW_QUERIES": "false",
-        },
-    )
-    assert switched_off.llm.chat is not None
-    assert switched_off.llm.chat.allow_queries is False
-    # The fallback has its own gate: it may take over a turn, but it must not
-    # start a query of its own when the small model cannot write one.
-    fallback_off = load_config(
-        config,
-        {
-            "LLM_CHAT_BASE_URL": "http://a:11434",
-            "LLM_CHAT_MODEL": "qwen3:8b",
-            "LLM_CHAT_FALLBACK_BASE_URL": "http://b:11434",
-            "LLM_CHAT_FALLBACK_MODEL": "qwen3:8b-iq3_m",
-            "LLM_CHAT_FALLBACK_ALLOW_QUERIES": "false",
-        },
-    )
-    assert fallback_off.llm.chat is not None
-    assert fallback_off.llm.chat.fallback is not None
-    assert fallback_off.llm.chat.fallback.allow_queries is False
-    # Each host keeps its own budget; a hosted model should not wait as long as
-    # a local one on a long list query.
-    assert chat.timeout_seconds == 20
-    assert chat.fallback.timeout_seconds == 120

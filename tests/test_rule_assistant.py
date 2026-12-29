@@ -9,6 +9,7 @@ from test_app import FakeDvbms, create_app, write_config
 
 from avior_mediamanagement import app as app_module, chat
 from avior_mediamanagement.auth_service import AuthService
+from avior_mediamanagement.config import LlmConfig
 
 
 RULE = {
@@ -20,7 +21,14 @@ RULE = {
 
 
 @pytest.fixture
-def web(tmp_path):
+def web(tmp_path, monkeypatch):
+    monkeypatch.setattr(LlmConfig, "service_config", lambda self: {
+        "chat_options": {"allow_queries": True},
+        "chat": [
+            {"id": "chat-0", "api": "ollama", "model": "primary", "fallback": False},
+            {"id": "chat-1", "api": "openai", "model": "backup", "fallback": True},
+        ],
+    })
     path = tmp_path / "config.yaml"
     write_config(path)
     dvb = FakeDvbms()
@@ -28,12 +36,7 @@ def web(tmp_path):
         path, tmp_path / "state", client=dvb, start_scheduler=False, require_auth=True,
         environment={
             "ADMIN_TOKEN": "test-admin",
-            "LLM_CHAT_BASE_URL": "http://primary.test",
-            "LLM_CHAT_MODEL": "primary",
-            "LLM_CHAT_API": "ollama",
-            "LLM_CHAT_NUM_CTX": "4096",
-            "LLM_CHAT_FALLBACK_BASE_URL": "http://backup.test",
-            "LLM_CHAT_FALLBACK_MODEL": "backup",
+            "LLM_SERVICE_URL": "http://llm.test",
         },
     )
     app.state.timer_service.last_decisions = [{"event": dvb.event}]
@@ -87,12 +90,13 @@ def test_invalid_or_uneditable_proposals_are_not_returned(web, monkeypatch, bad)
     assert "rule" not in result.json()
 
 
-def test_native_regex_checks_negative_examples_and_keeps_generation_limits(web, monkeypatch):
+def test_service_regex_checks_negative_examples_and_keeps_generation_limits(web, monkeypatch):
     sent = []
 
     def reply(request):
+        assert str(request.url) == "http://llm.test/v1/chat/completions"
         sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"message": {"content": "Tatort"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Tatort"}}]})
 
     monkeypatch.setattr(app_module, "httpx", SimpleNamespace(
         AsyncClient=lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(reply), **kwargs),
@@ -101,7 +105,7 @@ def test_native_regex_checks_negative_examples_and_keeps_generation_limits(web, 
         "description": "No Tatort", "examples": [{"text": "Tatort", "match": False}],
     })
     assert result.json()["examples"][0]["ok"] is False
-    assert sent[0]["options"]["temperature"] == 0.2
-    assert sent[0]["options"]["num_ctx"] == 4096
-    assert sent[0]["options"]["num_predict"] == 200
-    assert sent[0]["keep_alive"] == "15m"
+    assert sent[0]["model"] == "chat-0"
+    assert sent[0]["temperature"] == 0.2
+    assert sent[0]["max_tokens"] == 200
+    assert "options" not in sent[0] and "keep_alive" not in sent[0]

@@ -354,9 +354,7 @@ async def parse_search(
     token = current_task.set("search")
     try:
         for endpoint in endpoints:
-            if endpoint.get("api", "openai") not in ("openai", "ollama"):
-                continue
-            if not endpoint.get("model") or not endpoint.get("base_url"):
+            if not chat.is_chat_endpoint(endpoint):
                 continue
             attempted = True
             turn = messages

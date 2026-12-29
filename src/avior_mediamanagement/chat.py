@@ -107,21 +107,19 @@ async def close_clients() -> None:
 def _tokens(data: dict) -> int:
     usage = data.get("usage") or {}
     return int(usage.get("total_tokens") or (
-        int(usage.get("prompt_tokens") or data.get("prompt_eval_count") or 0)
-        + int(usage.get("completion_tokens") or data.get("eval_count") or 0)
+        int(usage.get("prompt_tokens") or 0) + int(usage.get("completion_tokens") or 0)
     ))
 
 
 async def _response_message(
-    response: httpx.Response, native: bool, delta: Callable[[str], None] | None
+    response: httpx.Response, delta: Callable[[str], None] | None
 ) -> tuple[dict, int]:
     """Accept an ordinary completion even if the host ignored stream=true."""
     try:
         if delta is None or response.headers.get("content-type", "").startswith("application/json"):
             await response.aread()
             data = response.json()
-            message = data["message"] if native else data["choices"][0]["message"]
-            return message, _tokens(data)
+            return data["choices"][0]["message"], _tokens(data)
 
         text: list[str] = []
         calls: dict[int, dict] = {}
@@ -140,23 +138,14 @@ async def _response_message(
             if data.get("error"):
                 raise ValueError("provider error")
             tokens = _tokens(data) or tokens
-            if native:
-                part = data.get("message") or {}
-                complete = bool(data.get("done"))
-                if "done" not in data and "message" in data:
-                    complete = True
-            else:
-                if not data.get("choices"):
-                    continue  # OpenAI sends usage separately, after finish_reason.
-                first = data["choices"][0]
-                if "message" in first:
-                    return first["message"], tokens
-                complete = complete or bool(first.get("finish_reason"))
-                part = first.get("delta") or {}
+            if not data.get("choices"):
+                continue  # Usage can arrive separately after finish_reason.
+            first = data["choices"][0]
+            if "message" in first:
+                return first["message"], tokens
+            complete = complete or bool(first.get("finish_reason"))
+            part = first.get("delta") or {}
             for fragment in part.get("tool_calls") or []:
-                if native:
-                    calls[len(calls)] = fragment
-                    continue
                 index = fragment.get("index", 0)
                 call = calls.setdefault(index, {"type": "function", "function": {}})
                 call.update({k: v for k, v in fragment.items() if k not in {"index", "function"} and v})
@@ -177,20 +166,57 @@ async def _response_message(
         raise httpx.DecodingError("Invalid chat response", request=response.request) from exc
 
 
-async def _request(
-    http: httpx.AsyncClient, endpoint: Mapping[str, object], url: str, body: dict,
-    headers: dict | None, timeout: float, delta: Callable[[str], None] | None,
-    task: str, fallback: bool,
-) -> dict:
+def is_chat_endpoint(endpoint: Mapping[str, object]) -> bool:
+    """Only service descriptors are routable; never use a provider URL directly."""
+    return bool(
+        endpoint.get("service_id") and endpoint.get("base_url") and endpoint.get("model")
+        and endpoint.get("api") in {"openai", "ollama"}
+    )
+
+
+async def _turn(
+    http: httpx.AsyncClient,
+    endpoint: Mapping[str, object],
+    conversation: Sequence[Mapping[str, object]],
+    tools: Sequence[Mapping[str, object]] | None,
+    *,
+    delta: Callable[[str], None] | None = None,
+    fallback: bool = False,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> dict[str, object]:
+    """One service request. The service owns provider options and retries."""
+    if not is_chat_endpoint(endpoint):
+        raise ValueError("Invalid chat service descriptor")
+    url = str(endpoint["base_url"]).rstrip("/") + "/chat/completions"
+    timeout = float(endpoint.get("timeout_seconds") or 300.0)
+    task = llm_metrics.current_task.get()
+    if tools is None and task == "chat":
+        task = "json"
+    if temperature is None:
+        temperature = 0 if tools is None else 0.2
+    body: dict[str, object] = {
+        "model": endpoint["service_id"],
+        "messages": conversation,
+        "temperature": temperature,
+    }
+    if tools:
+        body["tools"] = tools
+        body["tool_choice"] = "auto"
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
+    if delta is not None:
+        body["stream"] = True
     started = time.monotonic()
     ok = timed_out = False
     tokens = 0
     try:
-        async with http.stream("POST", url, json=body, headers=headers, timeout=timeout) as response:
+        async with http.stream("POST", url, json=body, timeout=timeout) as response:
             if response.is_error:
+                timed_out = response.status_code in {408, 504}
                 await response.aread()
             response.raise_for_status()
-            message, tokens = await _response_message(response, endpoint.get("api") == "ollama", delta)
+            message, tokens = await _response_message(response, delta)
             if not isinstance(message, dict) or not (
                 isinstance(message.get("content"), str) and message["content"].strip()
                 or message.get("tool_calls")
@@ -206,118 +232,15 @@ async def _request(
                            timeout=timed_out, fallback=fallback, tokens=tokens)
 
 
-async def _turn(
-    http: httpx.AsyncClient,
-    endpoint: Mapping[str, object],
-    conversation: Sequence[Mapping[str, object]],
-    tools: Sequence[Mapping[str, object]] | None,
-    timeout: float,
-    *,
-    slow_timeout: float | None = None,
-    delta: Callable[[str], None] | None = None,
-    fallback: bool = False,
-    temperature: float | None = None,
-    max_tokens: int | None = None,
-    keep_alive: str | None = None,
-) -> dict[str, object]:
-    """One model turn, spoken in the dialect the endpoint understands.
-
-    `openai` posts to /chat/completions and expects tool arguments as a JSON
-    string. `ollama` posts to the native /api/chat, where `num_ctx` can be set
-    per request - the OpenAI-compatible path silently ignores that field, which
-    is why a fallback instance with a small context needs the native one.
-    """
-    base = str(endpoint.get("base_url") or "").rstrip("/")
-    native = endpoint.get("api") == "ollama"
-    reasoning = endpoint.get("reasoning")
-    if endpoint.get("api", "openai") not in {"openai", "ollama"}:
-        raise ValueError("Unsupported chat protocol")
-    if temperature is None:
-        temperature = 0 if tools is None else 0.2
-    task = llm_metrics.current_task.get()
-    if tools is None and task == "chat":
-        task = "json"
-    body: dict[str, object] = {
-        "model": str(endpoint.get("model") or ""),
-        "messages": conversation,
-    }
-    if tools:
-        body["tools"] = tools
-    if keep_alive:
-        body["keep_alive"] = keep_alive
-    if delta is not None:
-        body["stream"] = True
-    if native:
-        url = base.removesuffix("/v1") + "/api/chat"
-        headers = None
-        options: dict[str, object] = {"temperature": temperature}
-        if endpoint.get("num_ctx"):
-            options["num_ctx"] = int(endpoint["num_ctx"])
-        if max_tokens is not None:
-            options["num_predict"] = max_tokens
-        body["options"] = options
-        body["stream"] = delta is not None
-        if reasoning:
-            body["think"] = reasoning != "none"
-    else:
-        if base.count("/") <= 2:
-            base += "/v1"
-        url = base + "/chat/completions"
-        headers = _headers(endpoint)
-        body["temperature"] = temperature
-        if max_tokens is not None:
-            body["max_tokens"] = max_tokens
-        if tools:
-            body["tool_choice"] = "auto"
-        if delta is not None:
-            body["stream_options"] = {"include_usage": True}
-        if reasoning and reasoning != "enabled":
-            body["reasoning_effort"] = reasoning
-
-    # Tool chat schedules its own slow pass across hosts. A single-host JSON
-    # request can spend one timeout retry, independent of the one 400 retry.
-    retry_tool_call = native and tools is not None
-    while True:
-        try:
-            return await _request(http, endpoint, url, body, headers, timeout, delta, task, fallback)
-        except httpx.TimeoutException:
-            if slow_timeout is None:
-                raise
-            timeout, slow_timeout = slow_timeout, None
-            continue
-        except httpx.HTTPStatusError as exc:
-            if exc.response.status_code != 400:
-                raise
-            if "stream_options" in body and "stream_options" in exc.response.text:
-                del body["stream_options"]
-                continue
-            if "reasoning_effort" in body:
-                # Some hosts reject the field without naming it in the error.
-                del body["reasoning_effort"]
-                continue
-            if retry_tool_call:
-                # Ollama sometimes cannot parse its own generated tool call.
-                retry_tool_call = False
-                continue
-            raise
-
-
 async def json_content(
     endpoint: Mapping[str, object], messages: list[dict[str, object]]
 ) -> str:
-    """Return one chat host's text or "" on failure. Callers parse the JSON
-    (including any Markdown fences) and decide whether to try another host.
-    """
-    if endpoint.get("api", "openai") not in ("openai", "ollama"):
-        return ""
-    if not endpoint.get("base_url") or not endpoint.get("model"):
+    """Return one service response or "" so the caller can try another model."""
+    if not is_chat_endpoint(endpoint):
         return ""
     try:
         message = await _turn(
-            _client(), endpoint, messages, tools=None,
-            timeout=float(endpoint.get("timeout_seconds") or 20.0),
-            slow_timeout=float(endpoint.get("slow_timeout_seconds") or 90.0),
-            fallback=bool(endpoint.get("fallback")),
+            _client(), endpoint, messages, tools=None, fallback=bool(endpoint.get("fallback")),
         )
     except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
         return ""
@@ -835,11 +758,7 @@ _WINDOW_SHARE = 0.8
 
 
 def _context_window(endpoint: Mapping[str, object] | None) -> int | None:
-    """Only native Ollama requests have a num_ctx we can control.
-
-    A hosted OpenAI-compatible host keeps its own large context; a stale
-    num_ctx inherited from the local YAML must not trim its history.
-    """
+    """Budget history for the context size the service sets on Ollama."""
     if endpoint is None or endpoint.get("api") != "ollama":
         return None
     value = endpoint.get("num_ctx")
@@ -1355,45 +1274,6 @@ def _dated(template: str, now: datetime | None) -> str:
     )
 
 
-_READY_CACHE: dict[str, tuple[float, float | None]] = {}
-_READY_TTL = 30.0
-# How long an endpoint needed for its last answer. A host that took four seconds
-# is not cut off after five; one that has never answered gets the bare minimum.
-_LATENCY: dict[str, float] = {}
-
-
-def _endpoint_key(endpoint: Mapping[str, object]) -> str:
-    return f"{endpoint.get('api', 'openai')}#{endpoint.get('base_url')}#{endpoint.get('model')}"
-
-
-def _latency(endpoint: Mapping[str, object]) -> float:
-    return _LATENCY.get(_endpoint_key(endpoint), 0.0)
-
-
-_FAILED_AT: dict[str, float] = {}
-_FAILED_TTL = 120.0
-
-
-def _recently_failed(endpoint: Mapping[str, object]) -> bool:
-    stamp = _FAILED_AT.get(_endpoint_key(endpoint))
-    return stamp is not None and time.monotonic() - stamp < _FAILED_TTL
-
-
-def _failed(endpoint: Mapping[str, object]) -> None:
-    _FAILED_AT[_endpoint_key(endpoint)] = time.monotonic()
-
-
-def _remember(endpoint: Mapping[str, object], seconds: float) -> None:
-    key = _endpoint_key(endpoint)
-    previous = _LATENCY.get(key)
-    # Smoothed, so one lucky fast answer does not shrink the budget forever.
-    _LATENCY[key] = seconds if previous is None else 0.7 * previous + 0.3 * seconds
-
-
-_LOADED_CACHE: dict[str, tuple[float, str]] = {}
-_LOADED_TTL = 15.0
-
-
 class ChatUnavailable(RuntimeError):
     """No configured host answered, with one entry per failed endpoint."""
 
@@ -1402,183 +1282,6 @@ class ChatUnavailable(RuntimeError):
         self.attempts = list(attempts)
         if last_error is not None:
             self.__cause__ = last_error
-
-
-def _headers(endpoint: Mapping[str, object]) -> dict[str, str]:
-    """The bearer token an OpenAI-compatible host needs; Ollama needs none."""
-    key = str(endpoint.get("api_key") or "").strip()
-    return {"Authorization": f"Bearer {key}"} if key else {}
-
-
-async def _model_state(http: httpx.AsyncClient, endpoint: Mapping[str, object]) -> str:
-    """What the host has in memory: our model, another one, or nothing.
-
-    `loaded` - our model is ready, the readiness question can decide.
-    `other`  - a different model occupies the host; asking would make it swap,
-              so the other instance is the better choice.
-    `empty`  - nothing is loaded; the host can be told to load ours.
-    `unknown`- the host does not report its models (OpenAI-compatible path).
-    """
-    if endpoint.get("api") != "ollama":
-        return "unknown"
-    base = str(endpoint.get("base_url") or "").rstrip("/")
-    model = str(endpoint.get("model") or "")
-    key = _endpoint_key(endpoint)
-    cached = _LOADED_CACHE.get(key)
-    now = time.monotonic()
-    if cached is not None and now - cached[0] < _LOADED_TTL:
-        return cached[1]
-    state = "unknown"
-    try:
-        response = await http.get(base.removesuffix("/v1") + "/api/ps", timeout=2.0)
-        response.raise_for_status()
-        models = response.json().get("models", [])
-        names = {
-            entry.get("name") for entry in models
-        } | {entry.get("model") for entry in models}
-        state = "loaded" if model in names else ("other" if names else "empty")
-    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
-        # A failed probe says nothing about the loaded model. Recheck before
-        # sending a generation request that might swap out another model.
-        return "unknown"
-    _LOADED_CACHE[key] = (now, state)
-    return state
-
-
-async def _load(
-    http: httpx.AsyncClient, endpoint: Mapping[str, object], budget: float = 15.0
-) -> bool:
-    """Tell the host to load our model, and wait for that.
-
-    A load request sends no conversation. The model is stateless: every turn
-    brings its own history, so an empty prompt here cannot displace the chat the
-    operator is in the middle of.
-    """
-    base = str(endpoint.get("base_url") or "").rstrip("/")
-    model = str(endpoint.get("model") or "")
-    if endpoint.get("api") != "ollama":
-        # No load-only call for the OpenAI-compatible path; the readiness
-        # question does the same job there.
-        return (await _ready(http, endpoint, budget)) is not None
-    payload = {
-        "model": model,
-        "prompt": "",
-        "stream": False,
-        "keep_alive": "30m",
-        "options": {"num_predict": 1, "temperature": 0},
-    }
-    try:
-        response = await http.post(base.removesuffix("/v1") + "/api/generate", json=payload, timeout=budget)
-        response.raise_for_status()
-    except Exception:  # noqa: BLE001 - the load runs on, the next call finds it
-        return False
-    _LOADED_CACHE[_endpoint_key(endpoint)] = (time.monotonic(), "loaded")
-    return True
-
-
-async def _ready(
-    http: httpx.AsyncClient, endpoint: Mapping[str, object], budget: float = 5.0
-) -> float | None:
-    """Ask the model one word and time how long it needs.
-
-    Reading the loaded models says nothing about a host that is busy with a long
-    generation: it is reachable, warm and still queues the next request. The
-    question "ready?" measures exactly that - a free host answers in well under a
-    second, a busy one does not answer inside the budget at all.
-    """
-    key = _endpoint_key(endpoint)
-    cached = _READY_CACHE.get(key)
-    now = time.monotonic()
-    if cached is not None and now - cached[0] < _READY_TTL:
-        return cached[1]
-
-    base = str(endpoint.get("base_url") or "").rstrip("/")
-    model = str(endpoint.get("model") or "")
-    ollama = endpoint.get("api") == "ollama"
-    payload: dict[str, object] = {
-        "model": model,
-        "messages": [{"role": "user", "content": "ready?"}],
-        "stream": False,
-    }
-    if ollama:
-        payload["options"] = {"num_predict": 2, "temperature": 0}
-        payload["think"] = False
-        url = base.removesuffix("/v1") + "/api/chat"
-    else:
-        body = dict(payload)
-        body["max_tokens"] = 2
-        payload = body
-        url = (base + "/v1" if base.count("/") <= 2 else base) + "/chat/completions"
-
-    started = time.monotonic()
-    try:
-        response = await http.post(url, json=payload, headers=_headers(endpoint), timeout=budget)
-        response.raise_for_status()
-        seconds: float | None = time.monotonic() - started
-    except Exception:  # noqa: BLE001 - no answer inside the budget is the answer
-        seconds = None
-    _READY_CACHE[key] = (now, seconds)
-    return seconds
-
-
-async def _preferred(
-    http: httpx.AsyncClient,
-    endpoints: Sequence[Mapping[str, object]],
-    ready_timeout: float = 5.0,
-    load_timeout: float = 15.0,
-    preference: str = "configured",
-) -> list[Mapping[str, object]]:
-    """The endpoints in the order to try them.
-
-    1. A host with our model loaded answers "ready?": the fastest one wins, a
-       loaded but silent host comes next.
-    2. A host with a *different* model would have to swap it, so the other
-       instance is preferred over it.
-    3. When no host has our model loaded, the first one is told to load it and gets
-       `load_timeout` seconds to do so; measured 13 s for a 3.9 GB quantisation.
-    """
-    if preference != "fastest":
-        # The operator named a primary and a fallback: that order is the
-        # contract. A hosted primary would otherwise lose against a warm local
-        # fallback on every turn and never be used.
-        if endpoints and endpoints[0].get("api") == "ollama":
-            state = await _model_state(http, endpoints[0])
-            if state == "empty":
-                await _load(http, endpoints[0], load_timeout)
-        return list(endpoints)
-
-    states = await asyncio.gather(
-        *(_model_state(http, endpoint) for endpoint in endpoints), return_exceptions=True
-    )
-    state = [value if isinstance(value, str) else "unknown" for value in states]
-    loaded = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "loaded"]
-    unknown = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "unknown"]
-    other = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "other"]
-    empty = [endpoint for endpoint, flag in zip(endpoints, state) if flag == "empty"]
-
-    probes = loaded + unknown
-    answers = await asyncio.gather(
-        *(_ready(http, endpoint, ready_timeout) for endpoint in probes),
-        return_exceptions=True,
-    ) if probes else []
-    ranked: list[tuple[int, float, int, Mapping[str, object]]] = []
-    for index, (endpoint, answer) in enumerate(zip(probes, answers)):
-        seconds = answer if isinstance(answer, float) else None
-        tier = 0 if seconds is not None else 1
-        ranked.append((tier, seconds if seconds is not None else 1e9, index, endpoint))
-    ranked.sort(key=lambda row: row[:3])
-    ordered = [endpoint for *_rest, endpoint in ranked]
-
-    if not ordered and empty:
-        # Nobody has the model: let the first host load it, and wait for that.
-        host = empty[0]
-        await _load(http, host, load_timeout)
-        ordered.append(host)
-        empty = empty[1:]
-
-    ordered.extend(other)
-    ordered.extend(empty)
-    return sorted(ordered, key=_recently_failed)
 
 
 def tools_for(allow_queries: bool = True) -> list[dict[str, object]]:
@@ -1616,9 +1319,7 @@ def _attempt_tools(
 
 
 def _requires_thought_signature(endpoint: Mapping[str, object]) -> bool:
-    base = str(endpoint.get("base_url") or "").casefold()
-    model = str(endpoint.get("model") or "").casefold()
-    return "generativelanguage.googleapis.com" in base or model.startswith("gemini")
+    return str(endpoint["model"]).casefold().startswith("gemini")
 
 
 def _required_tool(question: str, tool_names: set[str]) -> str | None:
@@ -1684,7 +1385,6 @@ def _for_host(
     results: list[dict], result_chars: int,
 ) -> list[dict]:
     """Build wire messages from canonical calls; never shrink another host's history."""
-    native = endpoint.get("api") == "ollama"
     window = _context_window(endpoint)
     messages = conversation.copy()
     names = {tool["function"]["name"] for tool in tools}
@@ -1700,21 +1400,17 @@ def _for_host(
             calls = []
             for call in message["tool_calls"]:
                 fn = call["function"]
-                if native:
-                    calls.append({"function": fn})
-                else:
-                    wire = dict(call) if _requires_thought_signature(endpoint) else {
-                        "id": call["id"], "type": "function"
-                    }
-                    wire["function"] = {**fn, "arguments": json.dumps(fn["arguments"], ensure_ascii=False)}
-                    calls.append(wire)
+                wire = dict(call) if _requires_thought_signature(endpoint) else {
+                    "id": call["id"], "type": "function"
+                }
+                wire["function"] = {**fn, "arguments": json.dumps(fn["arguments"], ensure_ascii=False)}
+                calls.append(wire)
             messages[index] = {**message, "tool_calls": calls}
         elif message["role"] == "tool":
-            key = "tool_name" if native else "tool_call_id"
             content = message["content"]
             if len(content) > budget:
                 content = tool_content(results[message["result_index"]], budget)
-            messages[index] = {"role": "tool", key: message[key], "content": content}
+            messages[index] = {"role": "tool", "tool_call_id": message["tool_call_id"], "content": content}
     return messages
 
 
@@ -1825,11 +1521,6 @@ async def chat(
     endpoints: Sequence[Mapping[str, object]],
     messages: Sequence[Mapping[str, str]],
     run_tool: Callable[[str, dict[str, object]], Awaitable[dict[str, object]]],
-    timeout: float = 30.0,
-    slow_timeout: float = 90.0,
-    ready_timeout: float = 5.0,
-    load_timeout: float = 15.0,
-    preference: str = "configured",
     client: httpx.AsyncClient | None = None,
     result_chars: int = 6000,
     history: int = 30,
@@ -1841,7 +1532,7 @@ async def chat(
 ) -> dict[str, object]:
     """Run bounded tool rounds, keeping raw evidence local to this turn."""
     started = perf_counter()
-    endpoints = [ep for ep in endpoints if ep.get("api", "openai") in ("openai", "ollama")]
+    endpoints = [ep for ep in endpoints if is_chat_endpoint(ep)]
     if not endpoints:
         raise ValueError("chat needs at least one chat endpoint")
     http = client or _client()
@@ -1883,31 +1574,12 @@ async def chat(
     seen: set[str] = set()
     offer = None
     retried = tool_forced = query_used = False
-    skipped: list[dict] = []
+    skipped: dict[str, dict] = {}
     active_endpoint: Mapping[str, object] | None = None
 
     def progress(stage: str, **fields: object) -> None:
         if emit:
             emit({"type": "progress", "stage": stage, **fields})
-
-    def remember_skip(endpoint: Mapping[str, object], error: Exception) -> None:
-        entry = {
-            "base_url": endpoint.get("base_url"),
-            "model": endpoint.get("model"),
-            "reason": _failure_reason(error),
-        }
-        if entry not in skipped:
-            skipped.append(entry)
-
-    def forget_skip(endpoint: Mapping[str, object]) -> None:
-        skipped[:] = [
-            entry
-            for entry in skipped
-            if not (
-                entry.get("base_url") == endpoint.get("base_url")
-                and entry.get("model") == endpoint.get("model")
-            )
-        ]
 
     def finish(reply: str, unverified: list[str] | None = None) -> dict:
         assert active_endpoint is not None
@@ -1924,7 +1596,7 @@ async def chat(
                 "model": active_endpoint.get("model"),
                 "api": active_endpoint.get("api", "openai"),
             },
-            "skipped": skipped,
+            "skipped": list(skipped.values()),
         }
 
     sent = ""
@@ -1943,70 +1615,51 @@ async def chat(
 
     progress("connecting")
     for _round in range(MAX_ROUNDS):
-        ordered = await _preferred(http, endpoints, ready_timeout, load_timeout, preference)
-        choice = None
         last_error = None
-        slow_hosts: set[str] = set()
         missing = required and not any(c["name"] == required and c["ok"] for c in executed)
-        for long_pass in (False, True):
-            for endpoint in ordered:
-                if long_pass and _endpoint_key(endpoint) not in slow_hosts:
-                    continue
-                if executed and endpoint is not active_endpoint and _requires_thought_signature(endpoint):
-                    # Gemini cannot verify a foreign functionCall signature.
-                    continue
-                host_slow = float(endpoint.get("slow_timeout_seconds") or slow_timeout)
-                budget = float(endpoint.get("timeout_seconds") or timeout)
-                measured = _latency(endpoint)
-                if long_pass:
-                    budget = host_slow
-                elif measured > 0:
-                    budget = min(budget, host_slow, max(10.0, 2.5 * measured))
-                trial = _attempt_tools(tools, endpoint, allow_queries, query_used)
-                if any(t["function"]["name"] == "library_search" for t in trial) and (
-                    _context_window(endpoint) or any(c["name"] == "describe_data" for c in executed)
-                ):
-                    trial.append(chat_catalog.reference_tool())
-                wire = _for_host(conversation, trial, endpoint, results, result_chars)
-                fallback = last_error is not None or endpoint is not ordered[0]
-                if fallback:
-                    progress("fallback", model=endpoint.get("model"))
-                progress("model", model=endpoint.get("model"))
-                hold = bool(missing or threshold or retried or sent or _EPISODE_CLAIM.search(question)
-                            or any(c["name"] in {"series_episodes", "include_broadcast"} for c in executed))
-                attempt_started = time.monotonic()
+        for endpoint in endpoints:
+            if executed and endpoint is not active_endpoint and _requires_thought_signature(endpoint):
+                # Signed tool history cannot be transferred between models.
+                continue
+            trial = _attempt_tools(tools, endpoint, allow_queries, query_used)
+            if any(t["function"]["name"] == "library_search" for t in trial) and (
+                _context_window(endpoint) or any(c["name"] == "describe_data" for c in executed)
+            ):
+                trial.append(chat_catalog.reference_tool())
+            wire = _for_host(conversation, trial, endpoint, results, result_chars)
+            fallback = bool(endpoint.get("fallback")) or endpoint is not endpoints[0]
+            if fallback:
+                progress("fallback", model=endpoint.get("model"))
+            progress("model", model=endpoint.get("model"))
+            hold = bool(missing or threshold or retried or sent or _EPISODE_CLAIM.search(question)
+                        or any(c["name"] in {"series_episodes", "include_broadcast"} for c in executed))
+            service_id = str(endpoint["service_id"])
+            try:
+                streaming = emit is not None and service_id not in plain_hosts
                 try:
-                    host_key = _endpoint_key(endpoint)
-                    streaming = emit is not None and host_key not in plain_hosts
-                    try:
-                        choice = await _turn(
-                            http, endpoint, wire, trial, budget,
-                            delta=stream_text if streaming else None, fallback=fallback,
-                        )
-                    except httpx.HTTPStatusError as error:
-                        if not (
-                            streaming and error.response.status_code in {400, 422}
-                            and "stream" in error.response.text.casefold()
-                        ):
-                            raise
-                        plain_hosts.add(host_key)
-                        choice = await _turn(http, endpoint, wire, trial, budget, fallback=fallback)
-                except (httpx.HTTPError, httpx.InvalidURL) as exc:
-                    last_error = exc
-                    remember_skip(endpoint, exc)
-                    if isinstance(exc, httpx.TimeoutException):
-                        slow_hosts.add(_endpoint_key(endpoint))
-                        _failed(endpoint)
-                    continue
-                _remember(endpoint, time.monotonic() - attempt_started)
-                _FAILED_AT.pop(_endpoint_key(endpoint), None)
-                forget_skip(endpoint)
-                active_endpoint = endpoint
-                break
-            if choice is not None:
-                break
-        if choice is None:
-            raise ChatUnavailable(skipped, last_error)
+                    choice = await _turn(
+                        http, endpoint, wire, trial,
+                        delta=stream_text if streaming else None, fallback=fallback,
+                    )
+                except httpx.HTTPStatusError as error:
+                    if not (
+                        streaming and error.response.status_code in {400, 422}
+                        and "stream" in error.response.text.casefold()
+                    ):
+                        raise
+                    plain_hosts.add(service_id)
+                    choice = await _turn(http, endpoint, wire, trial, fallback=fallback)
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                last_error = exc
+                skipped[service_id] = {
+                    "base_url": endpoint["base_url"], "model": endpoint["model"], "reason": _failure_reason(exc),
+                }
+                continue
+            skipped.pop(service_id, None)
+            active_endpoint = endpoint
+            break
+        else:
+            raise ChatUnavailable(list(skipped.values()), last_error)
 
         raw_calls = choice.get("tool_calls")
         if not raw_calls:
@@ -2155,7 +1808,7 @@ async def chat(
             if emit:
                 emit({"type": "tool", "call": public})
             conversation.append({
-                "role": "tool", "tool_name": name, "tool_call_id": call["id"],
+                "role": "tool", "tool_call_id": call["id"],
                 "result_index": len(results), "content": tool_content(result, result_chars),
             })
             results.append(result)

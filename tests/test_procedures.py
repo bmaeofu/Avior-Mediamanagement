@@ -3089,12 +3089,13 @@ def test_the_chat_runs_a_query_over_the_service_rows(tmp_path: Path, monkeypatch
         avior_db=None,
         library_scanner=lambda roots, **_kwargs: library,
         start_scheduler=False,
-        environment={
-            "LLM_CHAT_BASE_URL": "http://model.test/v1",
-            "LLM_CHAT_MODEL": "test",
-            "LLM_CHAT_API": "openai",
-        },
+        environment={"LLM_SERVICE_URL": "http://llm-service:8643"},
     )
+    from avior_mediamanagement.config import LlmConfig
+    monkeypatch.setattr(LlmConfig, "service_config", lambda self: {
+        "chat": [{"id": "chat-1", "model": "test", "api": "openai"}],
+        "chat_options": {"allow_queries": True},
+    })
     seen: dict[str, object] = {}
 
     async def fake_chat(**kwargs):

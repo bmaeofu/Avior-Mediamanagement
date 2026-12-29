@@ -62,7 +62,6 @@ try:
 except Exception:  # noqa: BLE001 - the marker must not break the session
     _MOVIE_LIBRARY_VERSION = ""
 from movie_metadata.metadata import extract_txt_metadata
-from movie_metadata.llm_provider import ConfiguredEndpoint
 _CONTENT_HASH: str | None = None
 # The image writes the commit it was built from here; the checkout does too.
 _DEPLOY_FILES = (
@@ -230,13 +229,7 @@ _MOVIE_DB_DROP_HEADERS = frozenset(
     }
 )
 
-# The pattern assistant is used in bursts while a rule is edited, so the model
-# stays resident for that session without reloading on every click. Ollama
-# forwards keep_alive on its OpenAI-compatible endpoint; other providers ignore
-# the unknown field. The value is application-specific, not server-specific:
-# the scheduler must not pin the model between reconciliations.
 _SUGGEST_TEMPERATURE = 0.2
-_SUGGEST_KEEP_ALIVE = "15m"
 
 
 def configure_logging() -> None:
@@ -259,7 +252,6 @@ from .avior import AviorMongoError, AviorMongoRepository, DuplicatePolicy
 from .avior_filename import build_avior_output_name
 
 from . import genres as genres_module
-from . import zen_models
 from .content_genres import (
     CANONICAL_GENRES,
     genre_options,
@@ -738,106 +730,37 @@ def _library_series_keys(
     return from_episodes, from_folders
 
 
+def _routes(config: AppConfig, role: str) -> list[dict[str, object]]:
+    return [dict(route, service_id=route["id"], base_url=f"{config.llm.service_url}/v1")
+            for route in config.llm.service_config().get(role, [])]
+
+
 def chat_endpoints(config: AppConfig, *, for_job: bool = False) -> list[dict[str, object]]:
-    """Only interactive chat rotates through additional catalog models."""
-    chat_config = config.llm.chat
-    endpoints: list[dict[str, object]] = []
-    primary = chat_config.primary() if chat_config is not None else None
-    if primary is not None:
-        endpoints.append(
-            {
-                "base_url": primary.base_url,
-                "model": primary.model,
-                "api": primary.api,
-                "api_key": primary.api_key,
-                "num_ctx": primary.num_ctx,
-                "reasoning": primary.reasoning,
-                "timeout_seconds": primary.timeout_seconds,
-                "slow_timeout_seconds": primary.slow_timeout_seconds,
-            }
-        )
-    elif config.llm.base_url and config.llm.model:
-        endpoints.append(
-            {"base_url": config.llm.base_url, "model": config.llm.model, "api": "openai"}
-        )
-    if chat_config is not None and chat_config.fallback is not None:
-        fallback = chat_config.fallback
-        template = {
-            "fallback": True,
-            "base_url": fallback.base_url,
-            "api": fallback.api,
-            "api_key": fallback.api_key,
-            "num_ctx": fallback.num_ctx,
-            "reasoning": fallback.reasoning,
-            "timeout_seconds": fallback.timeout_seconds,
-            "slow_timeout_seconds": fallback.slow_timeout_seconds,
-            "allow_queries": fallback.allow_queries,
-        }
-        if fallback.api == "openai" and (not for_job or fallback.model == "auto"):
-            free = zen_models.fetch_free_models(fallback.base_url, fallback.api_key)
-            candidates = zen_models.fallback_candidates(
-                fallback.base_url, fallback.model, free
+    routes = _routes(config, "chat")
+    if for_job:
+        # Interactive catalog rotation does not apply to background tasks.
+        first = next((route for route in routes if route.get("fallback")), None)
+        return [route for route in routes if not route.get("fallback") or route is first]
+    if len(routes) > 1 and config.llm.chat.preference == "fastest":
+        settings = config.llm.chat
+        try:
+            response = httpx.get(
+                f"{config.llm.service_url}/v1/chat/order", trust_env=False,
+                timeout=settings.ready_timeout_seconds + settings.load_timeout_seconds + 2,
             )
-            # `auto` with an unreachable catalog has no candidate: the primary
-            # still answers. An explicit model keeps its one endpoint.
-            for model in candidates[:1] if for_job else candidates:
-                endpoints.append({**template, "model": model})
-        else:
-            endpoints.append({**template, "model": fallback.model})
-    elif config.llm.fallback_base_url and config.llm.fallback_model:
-        endpoints.append(
-            {
-                "base_url": config.llm.fallback_base_url,
-                "model": config.llm.fallback_model,
-                "api": "openai",
-                "fallback": True,
-            }
-        )
-    return endpoints
+            response.raise_for_status()
+            first = response.json()["first"]
+            routes.sort(key=lambda route: route["service_id"] != first)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            pass  # Keep the configured order when the readiness check fails.
+    return routes
 
 
 def decision_endpoints(config: AppConfig) -> list[dict[str, object]]:
-    """Configured decision endpoints; falls back to the chat endpoints."""
-    decision = config.llm.decision
-    if decision is None or (decision.primary() is None and decision.fallback is None):
-        return chat_endpoints(config, for_job=True)
-    endpoints: list[dict[str, object]] = []
-    primary = decision.primary()
-    if primary is not None:
-        endpoints.append(
-            {
-                "base_url": primary.base_url,
-                "model": primary.model,
-                "api": primary.api,
-                "api_key": primary.api_key,
-                "num_ctx": primary.num_ctx,
-                "reasoning": primary.reasoning,
-                "timeout_seconds": primary.timeout_seconds,
-                "slow_timeout_seconds": primary.slow_timeout_seconds,
-                "rpm_limit": primary.rpm_limit,
-                "tpm_limit": primary.tpm_limit,
-                "rpd_limit": primary.rpd_limit,
-            }
-        )
-    if decision.fallback is not None:
-        fallback = decision.fallback
-        endpoints.append(
-            {
-                "base_url": fallback.base_url,
-                "model": fallback.model,
-                "api": fallback.api,
-                "fallback": True,
-                "api_key": fallback.api_key,
-                "num_ctx": fallback.num_ctx,
-                "reasoning": fallback.reasoning,
-                "timeout_seconds": fallback.timeout_seconds,
-                "slow_timeout_seconds": fallback.slow_timeout_seconds,
-                "rpm_limit": fallback.rpm_limit,
-                "tpm_limit": fallback.tpm_limit,
-                "rpd_limit": fallback.rpd_limit,
-            }
-        )
-    return endpoints
+    routes = _routes(config, "decision")
+    if routes or config.llm.service_config().get("decision_configured"):
+        return routes
+    return chat_endpoints(config, for_job=True)
 
 
 def _apply_library_series(
@@ -1324,13 +1247,10 @@ class TimerApplication:
         )
 
     def _make_llm(self, config: AppConfig) -> Classifier | None:
-        llm = config.llm
-        if not llm.enabled or not llm.base_url or not llm.model:
+        if not config.llm.service_url:
             return None
         return OpenAICompatibleClassifier(
-            base_url=llm.base_url,
-            model=llm.model,
-            api_key=self.environment.get("LLM_API_KEY"),
+            base_url=f"{config.llm.service_url}/v1", model="epg", timeout_seconds=210,
         )
 
     async def close(self) -> None:
@@ -1661,6 +1581,9 @@ class TimerApplication:
                 movie = canonical_movie_key(event)
                 if movie:
                     description_by_movie.setdefault(movie, event.description)
+            policy = await asyncio.to_thread(config.llm.service_config) if self.llm else {}
+            classifier = self.llm if policy.get("enabled") else None
+            minimum_confidence = policy.get("minimum_confidence") or 0.0
             decisions = []
             for position, event in enumerate(epg_events):
                 fallback = (
@@ -1676,8 +1599,8 @@ class TimerApplication:
                     await classify_event(
                         event,
                         config.film_rules,
-                        self.llm,
-                        config.llm.minimum_confidence or 0.0,
+                        classifier,
+                        minimum_confidence,
                         config.series.episode_patterns,
                         fallback_description=fallback,
                     )
@@ -4237,12 +4160,27 @@ def _genre_prompt(template: str | None, numbered: str) -> str:
     return base + "\n" + numbered
 
 
-# Gemini Decision 1 and 2 share the Decisions API free-tier limits:
-# 200 RPM, 50,000 TPM, 10,000 RPD. Keep a margin under RPM/TPM when the
-# operator does not set LLM_DECISION_RPM/TPM/RPD explicitly.
-_DECISION_RPM_LIMIT = 190
-_DECISION_TPM_LIMIT = 48_000
-_DECISION_RPD_LIMIT = 10_000
+@dataclass(frozen=True)
+class ConfiguredEndpoint:
+    """Public decision route; the service owns credentials, protocol and budget."""
+
+    api: str
+    base_url: str
+    model: str
+    service_id: str
+    timeout: float
+
+    def decisions_batch(self, text: str, questions: Mapping[str, object]) -> dict:
+        response = httpx.post(
+            f"{self.base_url}/decisions", timeout=self.timeout, trust_env=False,
+            json={"id": self.service_id, "input_text": text, "questions": questions},
+        )
+        if response.status_code != 200:
+            raise RuntimeError("Decision service unavailable")
+        payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("answers"), dict):
+            raise ValueError("Invalid decision response")
+        return payload["answers"]
 
 
 def _provider_identity(endpoint: Mapping[str, object] | ConfiguredEndpoint) -> str:
@@ -4253,7 +4191,8 @@ def _provider_identity(endpoint: Mapping[str, object] | ConfiguredEndpoint) -> s
         api = str(endpoint.get("api") or "openai")
         base = str(endpoint.get("base_url") or "")
         model = str(endpoint.get("model") or "")
-    host = hashlib.sha256(base.rstrip("/").encode()).hexdigest()[:24]
+    route = endpoint.service_id if isinstance(endpoint, ConfiguredEndpoint) else endpoint.get("service_id")
+    host = hashlib.sha256(f"{base.rstrip('/')}:{route or ''}".encode()).hexdigest()[:24]
     return f"{api}:{host}:{model}"
 
 
@@ -4261,22 +4200,12 @@ def _configured_decision_endpoint(
     endpoint: Mapping[str, object] | ConfiguredEndpoint,
 ) -> ConfiguredEndpoint | None:
     if isinstance(endpoint, ConfiguredEndpoint):
-        return endpoint if endpoint.api == "decisions" else None
-    if endpoint.get("api") != "decisions":
-        return None
-    base = str(endpoint.get("base_url") or "").rstrip("/")
-    model = str(endpoint.get("model") or "")
-    if not base or not model:
+        return endpoint
+    if not endpoint.get("typed") or not endpoint.get("service_id"):
         return None
     return ConfiguredEndpoint(
-        api="decisions",
-        base_url=base,
-        model=model,
-        api_key=str(endpoint.get("api_key") or ""),
-        timeout=float(endpoint.get("timeout_seconds") or 30.0),
-        rpm=int(endpoint.get("rpm_limit") or _DECISION_RPM_LIMIT),
-        tpm=int(endpoint.get("tpm_limit") or _DECISION_TPM_LIMIT),
-        rpd=int(endpoint.get("rpd_limit") or _DECISION_RPD_LIMIT),
+        api=str(endpoint["api"]), base_url=str(endpoint["base_url"]), model=str(endpoint["model"]),
+        service_id=str(endpoint["service_id"]), timeout=float(endpoint.get("timeout_seconds") or 300),
     )
 
 
@@ -4293,9 +4222,9 @@ def _decision_api_answers(
     started = time.monotonic()
     answers = None
     try:
-        answers = configured.decisions_batch(input_text, questions, wait=True, attempts=4)
+        answers = configured.decisions_batch(input_text, questions)
         return answers
-    except (RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError, httpx.HTTPError) as exc:
         logging.getLogger(__name__).warning("%s failed: %s", label, type(exc).__name__)
         return None
     finally:
@@ -4310,7 +4239,7 @@ def _decisions_genre_batch(
     endpoint: Mapping[str, object] | ConfiguredEndpoint,
     labels: Sequence[str],
 ) -> dict[int, list[str]] | None:
-    """Ask the Gemini Decisions API one yes/no question per genre and entry."""
+    """Ask one typed yes/no question per genre and entry."""
     input_text = "\n".join(
         f"{index}. {label}" for index, label in enumerate(labels, start=1)
     )
@@ -7499,21 +7428,9 @@ def create_app(
         # Keep explicitly selected regex hosts: examples intended for a local
         # Ollama must not silently move to a separately configured hosted chat.
         config = service.config
-        endpoints: list[dict[str, object]] = [
-            {"base_url": url, "model": model, "api": "openai"}
-            for url, model in (
-                (config.llm.base_url, config.llm.model),
-                (config.llm.fallback_base_url, config.llm.fallback_model),
-            )
-            if url and model
-        ]
-        legacy = bool(endpoints)
+        endpoints = await asyncio.to_thread(_routes, config, "regex")
         if not endpoints:
-            endpoints = [
-                endpoint
-                for endpoint in await asyncio.to_thread(chat_endpoints, config, for_job=True)
-                if endpoint["api"] in {"ollama", "openai"}
-            ]
+            endpoints = await asyncio.to_thread(chat_endpoints, config, for_job=True)
         if not endpoints:
             raise HTTPException(status_code=400, detail="No compatible chat model configured.")
 
@@ -7554,15 +7471,10 @@ def create_app(
                         endpoint,
                         messages,
                         tools=None,
-                        timeout=float(endpoint.get("timeout_seconds") or 60),
-                        slow_timeout=endpoint.get("slow_timeout_seconds"),
                         fallback=index > 0,
                         # At zero some small models repeat a single token.
                         temperature=_SUGGEST_TEMPERATURE,
                         max_tokens=200,
-                        keep_alive=(
-                            _SUGGEST_KEEP_ALIVE if legacy or endpoint["api"] == "ollama" else None
-                        ),
                     )
                 except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
                     continue

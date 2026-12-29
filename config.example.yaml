@@ -375,11 +375,8 @@ timer:
   parallel_deletes: 4
   timezone: "Europe/Berlin"
 
-# LLM configuration is deployment configuration and lives in the stack
-# environment only (LLM_CHAT_*, LLM_DECISION_*; see compose.yaml).
-# LLM_GENRE_PROMPT applies to OpenAI/Ollama, not native Decisions.
-# The legacy classifier uses OLLAMA_*, LLM_API_KEY, LLM_ENABLED and
-# LLM_MINIMUM_CONFIDENCE. A YAML `llm` block here is ignored.
+# Model settings live in the central LLM service's Komodo environment.
+# This stack only needs LLM_SERVICE_URL. A YAML `llm` block is ignored.
 # Housekeeping: the pool folder DVBViewer writes failed recordings into and the
 # folder a redundant recording is moved to. Leave source empty to hide the task.
 # Both paths live in the container; the compose file mounts the share as

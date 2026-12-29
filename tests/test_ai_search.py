@@ -12,7 +12,7 @@ from avior_mediamanagement.auth import ROLE_ADMIN, ROLE_RO, ROLE_TI
 from avior_mediamanagement.llm_metrics import current_task
 
 NOW = datetime(2026, 12, 28, 0, 15)
-HOST = {"api": "ollama", "model": "local", "base_url": "http://model.invalid"}
+HOST = {"api": "ollama", "model": "local", "base_url": "http://llm.test/v1", "service_id": "chat-0"}
 
 
 def _answers(monkeypatch, *replies):
@@ -107,7 +107,7 @@ def test_timer_search_rejects_planning_fields_and_invalid_ranges(monkeypatch, fi
 
 
 def test_search_fallback_and_unsupported(monkeypatch):
-    fallback = {**HOST, "model": "second"}
+    fallback = {**HOST, "model": "second", "service_id": "chat-1", "fallback": True}
     calls = _answers(monkeypatch, 'not JSON', 'not JSON', '```json\n{"filters":{"contentGenre":"Krimi"},"unsupported":[]}\n```')
     text = "Mehrsprachige Krimis aus Deutschland mit englischer Tonspur"
     previous = current_task.get()
