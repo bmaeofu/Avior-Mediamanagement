@@ -230,12 +230,8 @@ function reset(): void {
   future.value = false;
   sortField.value = "recorded";
   sortDescending.value = true;
-  page.value = 0;
-  rows.value = [];
-  total.value = 0;
-  warnings.value = [];
-  error.value = "";
   void loadTopics(null);
+  search(true);
 }
 
 function applyPreset(preset: MediathekPreset): void {
@@ -294,7 +290,10 @@ watch(
   },
   { immediate: true },
 );
-onMounted(loadOptions);
+onMounted(() => {
+  void loadOptions();
+  search();
+});
 </script>
 
 <template>
@@ -317,7 +316,7 @@ onMounted(loadOptions);
 
     <v-card class="content-card" elevation="0">
       <AiSearch view="mediathek" :apply="applyPreset" />
-      <FilterBar :active="activeFilters" @clear="reset">
+      <FilterBar :active="activeFilters">
         <v-text-field
           v-model="query"
           :label="t('Search')"
@@ -405,10 +404,14 @@ onMounted(loadOptions);
         </template>
         <template #actions>
           <div class="filter-actions">
-            <RowActionBtn icon="mdi-magnify" tone="primary" @click="search(true)">
-              {{ t("Search") }}
-            </RowActionBtn>
-            <RowActionBtn icon="mdi-close" @click="reset">{{ t("Reset") }}</RowActionBtn>
+            <v-btn
+              icon="mdi-filter-remove-outline"
+              variant="text"
+              size="small"
+              :title="t('Clear filters')"
+              :aria-label="t('Clear filters')"
+              @click="reset"
+            />
           </div>
         </template>
       </FilterBar>

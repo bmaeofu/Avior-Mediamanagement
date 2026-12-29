@@ -53,8 +53,11 @@ export function useLogState(deps: UseLogStateDeps) {
     );
   });
 
+  let logSequence = 0;
+
   async function loadLog(resetPage = false): Promise<void> {
     if (resetPage) logPage.value = 0;
+    const sequence = ++logSequence;
     logLoading.value = true;
     logError.value = "";
     try {
@@ -66,13 +69,15 @@ export function useLogState(deps: UseLogStateDeps) {
         limit: LOG_PAGE_SIZE,
         offset: logPage.value * LOG_PAGE_SIZE,
       });
+      // A slower earlier answer may not overwrite the current one.
+      if (sequence !== logSequence) return;
       logEntries.value = result.entries;
       logTotal.value = result.total;
       logCounts.value = result.counts;
     } catch (error) {
-      logError.value = errorMessage(error);
+      if (sequence === logSequence) logError.value = errorMessage(error);
     } finally {
-      logLoading.value = false;
+      if (sequence === logSequence) logLoading.value = false;
     }
   }
 

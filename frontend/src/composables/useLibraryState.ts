@@ -322,7 +322,11 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     }
   }
 
+  /** Title query of the latest request; tells whether a cleared field needs one. */
+  let requestedLibraryQuery = "";
+
   async function loadLibrary(resetOffset = false, autoRescan = true): Promise<void> {
+    requestedLibraryQuery = (libraryQuery.value ?? "").trim();
     if (resetOffset) libraryOffset.value = 0;
     const sequence = ++librarySequence;
     libraryLoading.value = true;
@@ -618,6 +622,9 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       librarySuggestSequence += 1; // an in-flight answer may not land now
       libraryTitleSuggestions.value = [];
       librarySeriesSuggestions.value = [];
+      librarySuggestTimer = setTimeout(() => {
+        if ((libraryQuery.value ?? "").trim() !== requestedLibraryQuery) void loadLibrary(true);
+      }, TYPING_PAUSE_MS);
       return;
     }
     librarySuggestTimer = setTimeout(() => {
@@ -712,6 +719,7 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
     if (!cached?.page || libraryResult.value) return;
     suppressSortWatch = true;
     libraryQuery.value = cached.query ?? "";
+    requestedLibraryQuery = libraryQuery.value.trim();
     libraryGenre.value = cached.genre ?? null;
     libraryStatus.value = cached.status ?? null;
     libraryMarkStatus.value = cached.markStatus ?? null;

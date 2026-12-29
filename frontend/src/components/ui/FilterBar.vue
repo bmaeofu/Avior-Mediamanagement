@@ -17,14 +17,8 @@ const props = withDefaults(
   },
 );
 
-const emit = defineEmits<{ clear: [] }>();
-
 const open = ref(false);
-const hiddenCount = computed(() => props.active.filter((filter) => filter.more).length);
-
-function counted(label: string, count: number): string {
-  return count ? `${label} (${count})` : label;
-}
+const hiddenActive = computed(() => props.active.some((filter) => filter.more));
 </script>
 
 <template>
@@ -42,13 +36,13 @@ function counted(label: string, count: number): string {
         class="filter-more-btn"
         size="small"
         prepend-icon="mdi-tune-variant"
-        :variant="open || hiddenCount ? 'tonal' : 'outlined'"
-        :color="open || hiddenCount ? 'primary' : undefined"
+        :variant="open || hiddenActive ? 'tonal' : 'outlined'"
+        :color="open || hiddenActive ? 'primary' : undefined"
         :aria-expanded="open"
         @click="open = !open"
       >
-        <span class="filter-more-btn__wide">{{ counted(t("More filters"), hiddenCount) }}</span>
-        <span class="filter-more-btn__phone">{{ counted(t("Filter"), active.length) }}</span>
+        <span class="filter-more-btn__wide">{{ t("More filters") }}</span>
+        <span class="filter-more-btn__phone">{{ t("Filter") }}</span>
       </v-btn>
       <slot name="actions" />
     </div>
@@ -70,9 +64,6 @@ function counted(label: string, count: number): string {
         <span>{{ filter.label }}: {{ filter.text }}</span>
         <i class="mdi mdi-close" aria-hidden="true" />
       </button>
-      <v-btn size="small" variant="text" rounded="pill" @click="emit('clear')">
-        {{ t("Reset all") }}
-      </v-btn>
     </div>
   </div>
 </template>

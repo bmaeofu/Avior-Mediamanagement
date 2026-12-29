@@ -332,7 +332,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
 
       <v-card class="content-card">
         <AiSearch view="planning" :apply="planning.openWithPreset" />
-        <FilterBar :active="activeFilters" @clear="planning.clearDecisionFilters()">
+        <FilterBar :active="activeFilters">
           <v-combobox
             v-model="planning.filterTitle.value"
             :items="planning.decisionSearchSuggestions.value"

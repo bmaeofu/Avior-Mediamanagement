@@ -373,7 +373,7 @@ function onMediathekSort(field: string): void {
       />
 
       <AiSearch view="overview" :apply="overview.openWithPreset" />
-      <FilterBar class="global-filters" :active="activeFilters" @clear="overview.clearGlobalFilters">
+      <FilterBar class="global-filters" :active="activeFilters">
         <v-text-field
           :model-value="overview.globalQuery.value"
           :label="t('Title, series or file name')"

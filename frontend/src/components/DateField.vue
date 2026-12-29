@@ -102,7 +102,14 @@ function clear(): void {
       />
       <div class="date-actions">
         <v-btn variant="text" size="small" prepend-icon="mdi-calendar-today" @click="pickToday">{{ t("Today") }}</v-btn>
-        <v-btn variant="text" size="small" prepend-icon="mdi-close" @click="clear">{{ t("Clear") }}</v-btn>
+        <v-btn
+          icon="mdi-filter-remove-outline"
+          variant="text"
+          size="small"
+          :title="t('Clear')"
+          :aria-label="t('Clear')"
+          @click="clear"
+        />
       </div>
     </v-card>
   </v-menu>

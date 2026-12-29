@@ -166,7 +166,7 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
       class="content-card"
     >
       <AiSearch view="timers" :apply="timers.applyTimerFilters" />
-      <FilterBar :active="activeFilters" @clear="timers.clearTimerFilters()">
+      <FilterBar :active="activeFilters">
         <v-combobox
           v-model="timers.timerTextFilter.value"
           :items="timers.timerTextSuggestionItems.value"

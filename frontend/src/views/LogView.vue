@@ -15,7 +15,7 @@ import {
   type DataTableColumn,
   type StatusTone,
 } from "../components/ui";
-import { filterText } from "../composables/formatters";
+import { filterText, TYPING_PAUSE_MS } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { t, tServer } from "../i18n";
 
@@ -86,9 +86,12 @@ function onUntilChange(value: string): void {
   void log.loadLog(true);
 }
 
+let areaTimer: ReturnType<typeof setTimeout> | undefined;
+
 function onAreaChange(value: string | null): void {
   log.logArea.value = value?.trim() || null;
-  void log.loadLog(true);
+  clearTimeout(areaTimer);
+  areaTimer = setTimeout(() => void log.loadLog(true), TYPING_PAUSE_MS);
 }
 
 function onPageChange(nextPage: number): void {
@@ -144,9 +147,7 @@ function onPageChange(nextPage: number): void {
           hide-details
           clearable
           class="filter-field"
-          @update:model-value="(val) => { log.logArea.value = val?.trim() || null; }"
-          @keyup.enter="log.loadLog(true)"
-          @click:clear="onAreaChange(null)"
+          @update:model-value="onAreaChange"
         />
         <v-text-field
           v-model="log.logQuery.value"

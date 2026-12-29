@@ -179,7 +179,14 @@ function clear(): void {
           </template>
         </v-card-text>
         <v-card-actions class="range-filter-actions">
-          <v-btn size="small" variant="text" @click="clear">{{ t("Clear") }}</v-btn>
+          <v-btn
+            icon="mdi-filter-remove-outline"
+            variant="text"
+            size="small"
+            :title="t('Clear')"
+            :aria-label="t('Clear')"
+            @click="clear"
+          />
           <v-btn size="small" color="primary" variant="tonal" @click="open = false">
             {{ t("Done") }}
           </v-btn>

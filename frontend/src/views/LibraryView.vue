@@ -560,7 +560,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
       <v-card class="content-card" elevation="0">
         <AiSearch view="library" :apply="(preset) => library.openLibraryWith(preset, false)" />
-        <FilterBar :active="activeLibraryFilters" @clear="library.clearLibraryFilters">
+        <FilterBar :active="activeLibraryFilters">
           <v-combobox
             v-model="library.libraryQuery.value"
             :items="library.librarySuggestionItems.value"
@@ -775,13 +775,6 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           </template>
           <template #actions>
             <div class="filter-actions">
-              <v-btn
-                color="primary"
-                :loading="library.libraryLoading.value"
-                @click="library.loadLibrary(true)"
-              >
-                {{ t("Search") }}
-              </v-btn>
               <SearchHelp />
               <v-btn
                 icon="mdi-filter-remove-outline"
@@ -1296,7 +1289,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
 
       <v-card class="content-card" elevation="0">
         <AiSearch view="series" :apply="library.openSeriesWith" />
-        <FilterBar :active="activeSeriesFilters" @clear="library.clearSeriesCatalogFilters">
+        <FilterBar :active="activeSeriesFilters">
           <v-text-field
             v-model="library.seriesCatalogQuery.value"
             class="filter-wide"
