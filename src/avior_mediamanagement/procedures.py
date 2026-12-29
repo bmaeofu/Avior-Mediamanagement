@@ -868,7 +868,6 @@ PROCEDURES: list[dict[str, object]] = [
                 "name": "medientyp",
                 "type": "string",
                 "required": False,
-                "values": ["film", "serie"],
                 "description": "Only films or only series.",
             },
             {
@@ -1084,7 +1083,7 @@ PROCEDURES.append(
         "name": "query",
         "path": "/api/query",
         "summary": (
-            "A read-only query over the library, the EPG decisions and the timers "
+            "A read-only query over recordings, series, EPG decisions and timers "
             "with allow-listed fields - for questions no fixed procedure answers "
             "(years, genres, durations, combinations, counts)."
         ),
@@ -3779,10 +3778,12 @@ def count_films(
 def series_query_rows(
     base: SeriesCatalogBase,
     *,
+    series_ratings: Mapping[str, Mapping[str, object]] | None = None,
     statuses: Mapping[str, str | None] | None = None,
     ratings: Mapping[str, float | None] | None = None,
 ) -> list[dict[str, object]]:
-    """One row per series with the Series tab's status and median user rating."""
+    """One row per series with independent IMDb and personal ratings."""
+    scores = series_ratings or {}
     return [
         {
             "name": row["name"],
@@ -3793,6 +3794,7 @@ def series_query_rows(
             "last_year": row["last_year"],
             "recorded_from": row["recorded_from"],
             "recorded_to": row["recorded_to"],
+            "imdb_rating": scores.get(str(row["key"]), {}).get("imdb_rating"),
             "mark_status": statuses.get(str(row["key"])) if statuses else None,
             "rating": ratings.get(str(row["key"])) if ratings else None,
         }

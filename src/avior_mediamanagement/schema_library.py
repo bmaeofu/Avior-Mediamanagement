@@ -1,0 +1,138 @@
+"""SQLite field meanings for library metadata, film identities and personal marks."""
+
+TABLES: dict[str, tuple[str, dict[str, str]]] = {
+    "library-metadata.sqlite.library_metadata": (
+        "One cached row per library video, from sidecars, logs, probes and enrichment. "
+        "NULL facts are unknown. Scan flags: 1 processed, 0 pending; processing need not find a value.",
+        {
+            "path": "TEXT Primary key: video path, also used by work_files.",
+            "video_mtime": "REAL Video modification time in Unix seconds; validates cached facts.",
+            "recorded_at": "TEXT Recording date or local ISO datetime from TXT, else log date.",
+            "year": "INTEGER Release year: NFO, then sidecar, then filename.",
+            "genre": "TEXT Legacy filing bucket from path, title or Info, not the content genre list.",
+            "content_genres": "TEXT JSON array of canonical genre names; [] means none identified.",
+            "genre_source": "TEXT Genre evidence, e.g. film database, NFO, series, EPG, llm or none.",
+            "genre_checked": "INTEGER Content genre classification processed.",
+            "info_line": "TEXT Programme Info line from recording metadata.",
+            "series_name": "TEXT Series label candidate: TXT title, else series field, else empty.",
+            "series_name_source": "TEXT Selected field: title, series or empty if neither; NULL before extraction.",
+            "duration_minutes": "INTEGER Effective minutes: NFO, log, TXT, then probe.",
+            "resolution": "TEXT Video width x height in pixels from log or probe.",
+            "audio": "TEXT Audio channel layout from log or probe, e.g. 2.0 or 5.1.",
+            "errors": "INTEGER Recording error count reported in the log.",
+            "log_status": "TEXT Log format current, outdated or missing; unknown if undetermined.",
+            "imdb_rating": "REAL IMDb score out of 10 from NFO, not a personal rating.",
+            "imdb_votes": "INTEGER IMDb vote count from NFO.",
+            "tmdb_rating": "REAL TMDB score out of 10 from NFO.",
+            "tmdb_votes": "INTEGER TMDB vote count from NFO.",
+            "tmdb_id": "TEXT TMDB identifier from NFO for work/mark matching.",
+            "tmdb_scanned": "INTEGER NFO identifier lookup processed.",
+            "txt_title": "TEXT Title field from recording sidecar.",
+            "txt_series": "TEXT Explicit series field from recording sidecar.",
+            "txt_scanned": "INTEGER Sidecar title and series lookup processed.",
+            "probe_scanned": "INTEGER Quality probe attempted or unnecessary because facts were complete.",
+            "year_checked": "INTEGER Release year lookup processed.",
+            "nfo_scanned": "INTEGER NFO ratings lookup processed.",
+            "nfo_year": "INTEGER Release year stated in NFO.",
+            "txt_year": "INTEGER Release year extracted from TXT or fallback log.",
+            "nfo_runtime": "INTEGER Catalogue runtime in minutes from NFO.",
+            "txt_runtime": "INTEGER Programme duration in minutes from recording sidecar.",
+            "video_runtime": "INTEGER Probed video length rounded to minutes; runtime difference = NFO minus video.",
+            "video_runtime_scanned": "INTEGER Video runtime check processed.",
+            "nfo_score": "REAL Scraper match points, not audience rating; higher indicates stronger match.",
+            "nfo_status": "TEXT NFO validation message; 'Check nfo file' prefix flags a discrepancy.",
+            "year_diff": "INTEGER Scraper's release-year difference in years, read from NFO.",
+            "plot_sim_score": "REAL Scraper's plot similarity score from NFO, not a rating.",
+            "nfo_score_type": "TEXT Scraper's label for the match scoring method.",
+            "nfo_detail_scanned": "INTEGER NFO detail extraction processed.",
+            "nfo_recommendation": "TEXT Model assessment of NFO versus recording: fits or mismatch; NULL if undecided.",
+            "nfo_recommendation_key": "TEXT Fingerprint of model source and input evidence for verdict reuse.",
+            "discrepancy_scanned": "INTEGER Discrepancy fields processed, not a mismatch flag.",
+        },
+    ),
+    "library-metadata.sqlite.library_genre_llm": (
+        "One cached genre decision per (series_key, model, prompt_version); series members share a decision.",
+        {
+            "series_key": "TEXT Series grouping key or, for a standalone film, library_metadata.path.",
+            "model": "TEXT Identity of the provider/model that returned the verdict.",
+            "prompt_version": "INTEGER Version of the applicable prompt or decision questions.",
+            "genres": "TEXT JSON array of genre names; [] is explicit unknown, eligible for a later retry.",
+            "created_at": "TEXT UTC ISO timestamp of the cache write.",
+        },
+    ),
+    "library-metadata.sqlite.series_episode_guide": (
+        "One external episode guide per series from fernsehserien.de, serienjunkies.de or IMDb. "
+        "Guide entries are not proof of local holdings.",
+        {
+            "series_key": "TEXT Primary key: library series grouping key shared with series_imdb_rating.",
+            "name": "TEXT Series name used for lookup.",
+            "source_url": "TEXT Selected guide URL, if known.",
+            "episodes_json": "TEXT JSON array: season, episode, title and running (overall number, default 1-based position).",
+            "fetched_at": "REAL Guide fetch time in Unix seconds for refresh decisions.",
+            "season_checked": "INTEGER 1 if season information was checked, even if unavailable; 0 otherwise.",
+        },
+    ),
+    "library-metadata.sqlite.series_imdb_rating": (
+        "One saved IMDb rating per library series, independent of episode NFO scores and personal marks.",
+        {
+            "series_key": "TEXT Primary key: series grouping key shared with series_episode_guide.",
+            "name": "TEXT Library series name at lookup.",
+            "imdb_id": "TEXT IMDb title identifier (tt prefix), if known.",
+            "rating": "REAL Series IMDb rating out of 10.",
+            "votes": "INTEGER Number of IMDb votes, if known.",
+            "source_url": "TEXT Rating source URL, if available.",
+            "fetched_at": "REAL Rating retrieval time in Unix seconds.",
+        },
+    ),
+    "library-metadata.sqlite.sidecar_cache": (
+        "Optional raw file cache, one row per TXT, log, NFO or plot sidecar. The media files remain authoritative.",
+        {
+            "path": "TEXT Primary key: sidecar path, not the video path.",
+            "modified": "REAL Sidecar modification time in Unix seconds; a change invalidates the bytes.",
+            "content": "BLOB Original file bytes without decoding, cached up to 2 MiB.",
+        },
+    ),
+    "library-metadata.sqlite.sidecar_cache_meta": (
+        "Cache-wide bookkeeping, one row per named marker, not per recording.",
+        {
+            "key": "TEXT Primary key: marker name; warm_pass_done_v2 tracks the expanded sidecar warm-up.",
+            "value": "TEXT Marker state; '1' means that warm-up pass completed.",
+        },
+    ),
+    "works.sqlite.work_files": (
+        "Film database snapshot replaced on sync. One row per path spelling; Kodi and library paths "
+        "and multiple copies can identify the same film.",
+        {
+            "path": "TEXT Primary key: Kodi or library video path for matching library_metadata.path.",
+            "tmdb_id": "INTEGER Film identity shared across paths and used to resolve personal marks.",
+            "titel": "TEXT Film database title, possibly empty.",
+            "imdb_rating": "REAL Film database IMDb rating out of 10, NULL if unavailable.",
+            "updated_at": "TEXT UTC ISO timestamp of snapshot replacement, not the film's arrival date.",
+            "genres": "TEXT JSON array of raw film database genres before library normalization; [] if absent on sync.",
+        },
+    ),
+    "media-marks.sqlite.media_marks": (
+        "Personal annotations keyed by (username, work_key), shared across copies via mark_aliases. "
+        "Empty marks are removed. Newness (neu) is computed, not a saved status.",
+        {
+            "username": "TEXT Account that owns the mark.",
+            "work_key": "TEXT Account's chosen work identity, e.g. tmdb:<id> or name:<normalized name>.",
+            "tmdb_id": "INTEGER Film's TMDB ID when known, matching work_files.tmdb_id.",
+            "rating": "INTEGER Personal rating 1–5, NULL if unrated.",
+            "status": "TEXT schauen (to watch), gesehen (seen), kein_interesse (not interested), or NULL unset.",
+            "note": "TEXT Optional personal free-text note.",
+            "watched": "INTEGER Separate library watched flag, 1 yes, 0 no; not the status field.",
+            "wanted": "INTEGER Separate library wanted flag, 1 yes, 0 no.",
+            "updated_at": "TEXT UTC ISO timestamp of the last mark edit.",
+            "status_at": "TEXT Local ISO date of status change, NULL if unset; older dates estimated from updated_at.",
+        },
+    ),
+    "media-marks.sqlite.mark_aliases": (
+        "One mapping per (username, alias_key) to resolve alternate work identities within that account.",
+        {
+            "username": "TEXT Account scope; match media_marks.username as well as work_key.",
+            "alias_key": "TEXT Alternate lookup key, e.g. normalized name or TMDB key.",
+            "work_key": "TEXT Target work identity used for media_marks.work_key.",
+        },
+    ),
+}

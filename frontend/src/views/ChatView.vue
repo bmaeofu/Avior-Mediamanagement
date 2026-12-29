@@ -42,7 +42,7 @@ watch([chat.chatQuestion, chat.chatPreview, chat.chatMessages, chat.chatToolCall
   if (followAnswer && panel) panel.scrollTop = panel.scrollHeight;
 }, { flush: "post" });
 
-const traces = computed(() => chat.chatToolCalls.value.map(call => {
+const traces = computed(() => chat.chatToolCalls.value.filter(call => call.name !== "ask_clarification").map(call => {
   const data = parsedResult(call);
   const warnings = Array.isArray(data?.warnings)
     ? data.warnings.filter((item): item is string => typeof item === "string")
@@ -425,6 +425,24 @@ function openFilmDb(filters: Record<string, string> | null): void {
             {{ message.content }}
           </div>
 
+          <div
+            v-if="index === chat.chatMessages.value.length - 1 && chat.chatChoices.value.length"
+            class="chat-choices"
+            role="group"
+            :aria-label="message.content"
+          >
+            <v-btn
+              v-for="option in chat.chatChoices.value"
+              :key="option"
+              variant="outlined"
+              color="primary"
+              rounded="pill"
+              size="small"
+              :disabled="chat.chatSending.value || chat.chatBusy.value"
+              @click="chat.chooseAnswer(option)"
+            >{{ option }}</v-btn>
+          </div>
+
           <ChatResults
             v-if="message.role === 'assistant'"
             :message="message"
@@ -657,6 +675,25 @@ function openFilmDb(filters: Record<string, string> | null): void {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.chat-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-choices .v-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+}
+
+.chat-choices :deep(.v-btn__content) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .chat-bubble {

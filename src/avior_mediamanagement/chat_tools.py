@@ -738,22 +738,25 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                         procedures_module.timer_query_rows, await once("timers", all_timer_rows),
                         indexed_movies(), service.config.media.quality_tier_pattern,
                     )
-                movies = await recordings()
+                movies = indexed_movies() if source == "series" else await recordings()
                 resolved = await personal(movies)
                 if resolved is None:
                     return None
                 works_by_path = await works()
                 if source == "series":
                     base = await once("catalog", asyncio.to_thread, catalog, movies)
+                    scores = await once("series-ratings", asyncio.to_thread, service.series_ratings.all)
 
                     def series_rows():
                         if not username:
-                            return procedures_module.series_query_rows(base)
+                            return procedures_module.series_query_rows(base, series_ratings=scores)
                         ids = {path: int(work["tmdb_id"]) for path, work in works_by_path.items()}
                         _, statuses, ratings = series_status_maps(
                             service, username, base, ids, resolved=resolved
                         )
-                        return procedures_module.series_query_rows(base, statuses=statuses, ratings=ratings)
+                        return procedures_module.series_query_rows(
+                            base, statuses=statuses, ratings=ratings, series_ratings=scores
+                        )
 
                     return await asyncio.to_thread(series_rows)
 

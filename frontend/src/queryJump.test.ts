@@ -223,6 +223,17 @@ describe("queryJumpFor", () => {
     expect(jump.unsupported).toEqual(["rating >="]);
   });
 
+  it("preserves strict IMDb bounds and personal stars separately in the series catalogue", () => {
+    const jump = queryJumpFor(call({
+      source: "series", sort: "-imdb_rating",
+      filter: [{field: "imdb_rating", op: ">", value: 7}, {field: "rating", op: ">=", value: 3.5}],
+    }));
+    expect(jump).toMatchObject({
+      target: "series", unsupported: [],
+      preset: { minRating: "7.1", minOwnRating: "3.5", sortField: "rating", sortDescending: true },
+    });
+  });
+
   it("maps a series question onto the series area", () => {
     const jump = queryJumpFor(
       call({

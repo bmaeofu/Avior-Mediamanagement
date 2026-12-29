@@ -190,7 +190,7 @@ export function useChatState(deps: UseChatStateDeps) {
     resetSession();
   }
 
-  async function submit(text: string, retry: boolean): Promise<void> {
+  async function submit(text: string, preserveDraft: boolean): Promise<void> {
     if (!text || chatSending.value || chatBusy.value || chatPicker.value || !role.value) return;
     const current = ++revision;
     clearActions();
@@ -198,7 +198,7 @@ export function useChatState(deps: UseChatStateDeps) {
     chatPickerLoading.value = false;
     chatToolCalls.value = [];
     chatQuestion.value = text;
-    if (!retry) chatInput.value = "";
+    if (!preserveDraft) chatInput.value = "";
     chatSending.value = true;
     chatStage.value = "connecting";
     controller = new AbortController();
@@ -239,6 +239,17 @@ export function useChatState(deps: UseChatStateDeps) {
     } finally {
       if (current === revision) stopPreview();
     }
+  }
+
+  const chatChoices = computed(() => {
+    const last = chatMessages.value[chatMessages.value.length - 1];
+    if (last?.role !== "assistant") return [];
+    const options = last.tool_calls?.find(call => call.name === "ask_clarification" && call.ok)?.arguments.options;
+    return Array.isArray(options) ? options.filter((option): option is string => typeof option === "string") : [];
+  });
+
+  async function chooseAnswer(option: string): Promise<void> {
+    if (chatChoices.value.includes(option)) await submit(option, true);
   }
 
   function sendChatMessage(): Promise<void> {
@@ -366,7 +377,7 @@ export function useChatState(deps: UseChatStateDeps) {
     chatId, chatArchive, chatPicker, chatPickerLoading, chatDeleteConfirm,
     chatReconciling, chatRestored, chatHelp, chatExamples, chatPreview, chatProgress,
     chatQuestion, chatNotice, chatBusy, chatIncludes, chatIncluding, canInclude,
-    useChatExample, sendChatMessage, retryChat, cancelChat, confirmInclude,
+    useChatExample, sendChatMessage, chatChoices, chooseAnswer, retryChat, cancelChat, confirmInclude,
     startChatReconcile, newChat, openChatPicker, continueArchivedChat,
     deleteCurrentChat, restoreLastChat, ensureChatLoaded, dispose,
   };

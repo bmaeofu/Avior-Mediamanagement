@@ -34,6 +34,120 @@ def test_the_prompt_names_today_and_forbids_inventing_dates() -> None:
     assert "`planned_recordings`" in prompt
 
 
+def test_clarification_pauses_required_search_and_keeps_context_for_the_answer():
+    choices = ["Nach Ausstrahlung", "Nach Dauer"]
+    question = "Wie soll ich die Ergebnisse sortieren?"
+    original = "Zeige mir die besten Krimis aus der Mediathek"
+    seen = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        seen.append(payload["messages"])
+        if len(seen) == 1:
+            name, args = "ask_clarification", {"question": question, "options": choices}
+        elif len(seen) == 2:
+            name, args = "mediathek_search", {"genre": "Krimi", "sort": "length-desc"}
+        else:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Keine Treffer."}}]})
+        call = {"function": {"name": name, "arguments": json.dumps(args)}}
+        return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [call]}}]})
+
+    calls = []
+
+    async def execute(name, args):
+        calls.append(name)
+        return {"total": 0, "rows": []}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            settings = dict(endpoints=[{"base_url": "http://local", "model": "m"}],
+                            run_tool=execute, client=client, history=2)
+            messages = [{"role": "user", "content": original}]
+            result = await chat(messages=messages, **settings)
+            assert result["reply"] == question and not calls and not result["reconcile_offer"]
+            assert result["tool_calls"][0]["arguments"]["options"] == choices
+            messages.extend([{"role": "assistant", "content": question, "tool_calls": result["tool_calls"]},
+                             {"role": "user", "content": "Nach Dauer"}])
+            await chat(messages=messages, **settings)
+
+    asyncio.run(run())
+    assert calls == ["mediathek_search"]
+    assert seen[1][-3]["content"] == original
+    assert all(choice in seen[1][-2]["content"] for choice in choices)
+    assert seen[1][-1]["content"] == "Nach Dauer"
+
+
+def test_explicit_imdb_series_filter_never_uses_personal_stars():
+    requests = []
+
+    def handler(request):
+        if requests:
+            return httpx.Response(200, json={"choices": [{"message": {"content": "Es gibt keine Serien mit eigener Bewertung über 7."}}]})
+        args = {"source": "series", "filter": '[{"field":"rating","op":">","value":7}]',
+                "select": "name,rating", "sort": "-rating"}
+        call = {"function": {"name": "query", "arguments": json.dumps(args)}}
+        return httpx.Response(200, json={"choices": [{"message": {"tool_calls": [call]}}]})
+
+    async def execute(name, args):
+        requests.append(args)
+        return {"rows": [{"name": "Alpha", "imdb_rating": 8.2}], "total": 1}
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://local", "model": "m"}],
+                messages=[{"role": "user", "content": "Welche Serien mit IMDB Bewertung >7 befinden sich in der Medialibrary?"}],
+                run_tool=execute, client=client,
+            )
+
+    result = asyncio.run(run())
+    assert requests == [{"source": "series", "filter": [{"field": "imdb_rating", "op": ">", "value": 7}],
+                         "select": "name,imdb_rating", "sort": "-imdb_rating"}]
+    assert result["tool_calls"][0]["arguments"] == requests[0]
+    assert "keine Serien" not in result["reply"]
+    assert "1" in result["reply"] and "IMDb" in result["reply"]
+
+
+def test_series_imdb_claim_without_a_lookup_is_not_published():
+    events = []
+
+    def handler(request):
+        payload = json.loads(request.content)
+        if payload.get("stream"):
+            return httpx.Response(400, text="stream not supported")
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Keine Serien gefunden."}}]})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await chat(
+                endpoints=[{"base_url": "http://local", "model": "m"}],
+                messages=[{"role": "user", "content": "Serien mit IMDb > 7?"}],
+                run_tool=_no_tool, client=client, emit=events.append,
+            )
+
+    result = asyncio.run(run())
+    assert "Keine Serien" not in str(events) + str(result)
+    assert "nicht verifizieren" in result["reply"]
+
+
+def test_chat_reference_explains_every_query_field_and_native_pages():
+    from avior_mediamanagement import chat_catalog, dataquery
+
+    reference = chat_catalog.full_reference()
+    for source, fields in dataquery.FIELDS.items():
+        chapter = chat_catalog.chapters()[f"query.{source}"]
+        for field in fields:
+            assert f"{field} (" in chapter and dataquery.HINTS[source][field] in chapter
+    assert "series.imdb_rating" in reference
+    assert "UI.library" in reference
+    topic = "library-metadata.sqlite.library_metadata"
+    first = chat_catalog.describe({"topic": topic})
+    pages = [chat_catalog.describe({"topic": topic, "page": n}) for n in range(1, first["pages"] + 1)]
+    assert "".join(page["reference"] for page in pages).strip() == chat_catalog.chapters()[topic].strip()
+    assert "error" in chat_catalog.describe({"topic": "SELECT * FROM users"})
+    assert "error" in chat_catalog.describe({"topic": topic, "page": -1})
+
+
 def test_the_prompt_routes_film_database_and_audio_questions_to_tools() -> None:
     prompt = system_prompt(datetime(2026, 12, 27, 12, 0, tzinfo=BERLIN))
 
@@ -124,6 +238,11 @@ def test_a_wrong_stated_count_is_named() -> None:
 
     assert "total = 11" in checked
     assert "in der Antwort steht 15" in checked
+
+
+def test_negative_answer_cannot_contradict_positive_results():
+    checked, _ = with_claim_check("Es gibt keine Serien.", [{"total": 3}])
+    assert "Treffer geliefert" in checked
 
 
 def test_a_page_size_is_not_the_total() -> None:
@@ -228,13 +347,15 @@ def test_the_chat_sends_the_dated_prompt_to_the_model() -> None:
 
     result = asyncio.run(run())
 
-    assert result["reply"] == "Heute Abend läuft nichts auf ARTE."
+    assert "nicht verifizieren" in result["reply"]
     # The first request is the readiness probe ("ready?") - the real turn is the
     # one that carries a system prompt.
     question = next(payload for payload in seen if payload["messages"][0]["role"] == "system")
     system = question["messages"][0]
     assert system["role"] == "system"
     assert "30.10.2026" in system["content"]
+    assert "library-metadata.sqlite.series_imdb_rating" in system["content"]
+    assert "UI.movie-db" in system["content"]
 
 
 def _json_request(monkeypatch, endpoint, handler) -> str:
@@ -717,6 +838,8 @@ def test_the_turn_marks_a_path_the_tool_never_returned() -> None:
     rounds = {"count": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [{"name": "qwen3:8b"}]})
         rounds["count"] += 1
         if rounds["count"] == 1:
             return httpx.Response(
@@ -762,8 +885,8 @@ def test_the_turn_marks_a_path_the_tool_never_returned() -> None:
     result = asyncio.run(run())
 
     assert result["unverified_paths"] == [invented]
-    assert "unbelegt" in result["reply"]
-    assert result["reply"].startswith("Neueste:")
+    assert "nicht verifizieren" in result["reply"]
+    assert invented not in result["reply"]
     # The raw result stays out of the public payload.
     assert all("result_value" not in call for call in result["tool_calls"])
 
@@ -1608,7 +1731,7 @@ def test_stream_assembles_tools_before_dispatch_and_emits_text_immediately(monke
             return httpx.Response(200, json={"models": [{"name": "stream"}]})
         payload = json.loads(request.content)
         assert payload["stream"]
-        assert [t["function"]["name"] for t in payload["tools"]] == ["mediathek_search"]
+        assert {t["function"]["name"] for t in payload["tools"]} == {"mediathek_search", "ask_clarification"}
         if executions:
             assert payload["messages"][-1]["tool_name" if native else "tool_call_id"] == (
                 "mediathek_search" if native else "abc"
@@ -1644,7 +1767,7 @@ def test_restricted_tools_are_not_dispatched_or_exposed(tool, args):
 
     def handler(request):
         data = json.loads(request.content)
-        assert {t["function"]["name"] for t in data["tools"]} == {"query", "service_status"}
+        assert {t["function"]["name"] for t in data["tools"]} == {"query", "service_status", "ask_clarification"}
         query = next(t["function"] for t in data["tools"] if t["function"]["name"] == "query")
         assert query["parameters"]["properties"]["source"]["enum"] == ["timer"]
         message = {"content": "fake", "tool_calls": [{"function": {"name": tool, "arguments": args}}]}

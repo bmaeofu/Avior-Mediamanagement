@@ -20,7 +20,7 @@ from weakref import WeakKeyDictionary
 
 import httpx
 
-from . import dataquery, llm_metrics
+from . import chat_catalog, dataquery, llm_metrics
 from .procedures import PROCEDURES
 
 MAX_ROUNDS = 4
@@ -40,6 +40,44 @@ OFFER_TOOL = {
         "parameters": {"type": "object", "properties": {}},
     },
 }
+
+
+_CLARIFY = {
+    "type": "function",
+    "function": {
+        "name": "ask_clarification",
+        "description": "Ask one question only if plausible interpretations would change the result. Call alone.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "description": "Short question in the user's language."},
+                "options": {"type": "array", "items": {"type": "string"},
+                            "description": "Two to four distinct short answers, or omit for free text."},
+            },
+            "required": ["question"],
+        },
+    },
+}
+
+
+def clarification_call(question: str, options: list[str]) -> dict:
+    """Archive the choice with its question without granting a procedure or action."""
+    return {"name": "ask_clarification", "ok": True, "arguments": {"question": question, "options": options}}
+
+
+def _clarification(args: dict) -> dict | None:
+    question = args.get("question")
+    options = args.get("options", [])
+    if not isinstance(question, str) or not 1 <= len(question.strip()) <= 500:
+        return None
+    if not isinstance(options, list) or len(options) not in (0, 2, 3, 4):
+        return None
+    if not all(isinstance(item, str) and item.isprintable() and 1 <= len(item.strip()) <= 120 for item in options):
+        return None
+    labels = [item.strip() for item in options]
+    if len({item.casefold() for item in labels}) != len(labels):
+        return None
+    return clarification_call(question.strip(), labels)
 
 
 _CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = WeakKeyDictionary()
@@ -607,6 +645,13 @@ def misplaced_episodes(
 
 
 _COUNT_FIELDS = ("total", "count", "library_count", "new_count")
+_NO_MATCH = re.compile(
+    r"\b(?:keine[rn]?|null|0|no)\s+(?:passenden? |weiteren? )?"
+    r"(?:Serien|Filme|Aufnahmen|Sendungen|Treffer|Ergebnisse|Timer|Folgen|Einträge|"
+    r"series|films|recordings|results|matches|episodes)\b|"
+    r"\b(?:gibt es|es gibt|läuft|gefunden wurde)\s+nichts\b",
+    re.IGNORECASE,
+)
 _STATED_COUNT = re.compile(
     r"(?<![\d.])(\d{1,3}(?:\.\d{3})+|\d{1,4})\s+"
     r"(?:[A-Za-zÄÖÜäöüß]+\s+)?"
@@ -664,6 +709,8 @@ def _stated_count_mismatch(
             pages.add(returned)
     if not exact:
         return None
+    if len(results) == 1 and _NO_MATCH.search(reply) and all(value > 0 for value in cited):
+        return "Die Abfrage hat Treffer geliefert. Behaupte nicht, es gebe keine."
     for match in _STATED_COUNT.finditer(reply):
         stated = int(match.group(1).replace(".", ""))
         if stated in cited:
@@ -944,11 +991,27 @@ Begriffe - verbindlich, wie hier definiert:
   Aufnahme existiert, sagt `in_library`. Pfade und Dateinamen stehen dort, wo das
   Werkzeug sie liefert; erfunden wird keiner.
 - Timer-Limit = höchstens zwei offene Timer je Werk, verteilt auf Sendetage.
-Die vollständige Begriffssammlung liegt unter GET /api/llm-context; sie ist für
-Menschen und Clients geschrieben, du brauchst sie nicht abzurufen.
+Die Begriffssammlung liegt unter GET /api/llm-context. Nutze das Datenwörterbuch
+für die Feldbedeutung und die jeweils angebotenen Werkzeugschemata für die
+Filter. Wenn `describe_data` angeboten wird, schlage unklare Felder dort nach.
+Schemawissen ist kein Nachweis über tatsächliche Daten. Verwechsle nie
+Speicher-, Oberflächen- und Werkzeugnamen.
 
 """
 _EVIDENCE = """Regeln:
+Prüfe zuerst Frage und bisherigen Verlauf. Ist die Absicht klar, antworte direkt
+mit den passenden Werkzeugen. Nur wenn mehrere plausible Lesarten das Ergebnis
+ändern oder eine entscheidende Angabe fehlt, rufe ausschließlich `ask_clarification`
+auf. Stelle eine kurze Frage zur offenen Entscheidung, nach Möglichkeit mit zwei
+bis vier konkreten, unterscheidbaren Antworten als `options`. Keine Aktionen,
+Pfade oder erfundenen Daten als Optionen. Für freie Eingaben lass options weg.
+Eine Rückfrage ist keine Sachauskunft: Sie hat Vorrang vor den folgenden
+Werkzeugpflichten. Rate nicht. Fehlende Daten in einer Quelle sind kein Anlass
+zum Raten oder Nachfragen: benenne die Lücke.
+Eine Auswahl oder kurze Antwort präzisiert die vorherige Frage. Übernimm deren
+Thema, Anzahl und übrige Kriterien. Beachte auch frei formulierte Korrekturen:
+die letzte ausdrückliche Angabe ersetzt die widersprechende frühere. Frage nicht
+nochmals nach geklärten Angaben. Bei einem Themenwechsel gilt die neue Frage.
 Bevor du antwortest, prüfst du deine Antwort Zeile für Zeile gegen das
 Werkzeugergebnis dieses Zuges:
 - Jeder Titel, jedes Datum, jeder Sender und jede Zahl stammt wörtlich aus dem
@@ -1063,8 +1126,11 @@ _LIBRARY_RULES = """6. Beantworte zuerst, was in den Werkzeugdaten steht. `fresh
     Zeilen nicht als Antwort aus und erfindest keine Zeilen jenseits von
     `rows_shown`. Feldnamen (`newest`, `rows`, `rows_shown`, `library_count`)
     nennst du dem Operator nicht - die sind für dich, nicht für ihn.
-    "Die neuesten" beantwortest du aus `newest_recorded`, wenn das Ergebnis es
-    hat (Serie, nach Aufnahmedatum); sonst aus `newest` (nach Folgennummer).
+    "Letzte" oder "neueste Folgen" ohne klare Reihenfolge: kläre zuerst, ob
+    Erstausstrahlung, Aufnahmedatum oder Erstausstrahlung nur im Bestand gemeint
+    ist. Nur für zuletzt aufgenommene Folgen nutze `newest_recorded`, für höchste
+    Folgennummern `newest`. Release bedeutet Erstausstrahlung. Weder Aufnahmedatum
+    noch Folgennummer belegen das Releasedatum. Fehlt es, sage das ausdrücklich.
     "Die ersten" aus `oldest` - alle stehen fertig sortiert im Ergebnis. Nutze nicht `rows` dafür und
     sortiere nichts selbst um. Steht die gewünschte Angabe in keiner der Listen,
     sagst du das - erfundene Nummern oder Titel wie "Folge 716 (Nachspiel 3)"
@@ -1132,16 +1198,20 @@ _LIBRARY_RULES = """6. Beantworte zuerst, was in den Werkzeugdaten steht. `fresh
     es mit einem Fehler, nennt die Meldung die gültigen Felder - korrigiere die
     Abfrage und rufe es erneut auf, statt die Zahl zu raten. Zähle nie die Zeilen
     selbst: die Gesamtzahl steht in `total`, `rows` ist durch `limit` gekappt.
-    Für "mehr als N" nimm `>` bzw. `>=` direkt; rate nicht erst mit `=` auf eine
+    Für "mehr als N" nimm `>`, für "mindestens N" `>=`; rate nicht erst mit `=` auf eine
     Spalte und wiederhole die Abfrage. "Die meisten" ist `sort` + `limit`, kein
     Filter. Ein `series`-Ergebnis ist bereits eine Zeile je Serie: für "die
     meisten Folgen" sortierst du `episodes` ohne `group_by`; mit `group_by`
     heißt das Feld `sum_episodes`.
-    "Bewertung" ohne Zusatz ist die eigene 1–5-Sterne-Bewertung (`rating`);
-    "IMDb-Bewertung" ist `imdb_rating` (0–10), "TMDB-Bewertung" ist
-    `tmdb_rating` (0–10, aus der .nfo). "4 oder 5" schreibst du als
-    `in` mit [4, 5]. Der `series`-Katalog hat keine Bewertung - Fragen zu
-    bewerteten Folgen beantwortest du über `library` (eine Zeile je Aufnahme).
+    Eine ausdrücklich genannte Bewertungsquelle ist verbindlich, keine Rückfrage.
+    Eigene Sterne = `rating` (1–5), IMDb = `imdb_rating` (0–10), TMDb =
+    `tmdb_rating` (0–10, nur bei Aufnahmen). Ist die Quelle wirklich offen,
+    kläre sie vor der Abfrage. "4 oder 5" schreibst du als `in` mit [4, 5].
+    Für Serien in der Medienbibliothek nutze `query` mit `source=series`:
+    `imdb_rating` bewertet die Serie selbst, `rating` ist der Median der eigenen
+    Folgenbewertungen. Für IMDb > 7 filtere `imdb_rating` mit `>` und Wert 7,
+    gib `name,imdb_rating,episodes` aus. Fehlende IMDb-Werte sind unbekannt,
+    keine Null und keine eigenen Sterne. Für einzelne Folgen nutze `library`.
     `year` ist das Erscheinungsjahr des Werks, `recorded_at` das Aufnahmedatum
     und `recorded_year` dessen Jahr. "Aufnahmejahr", "aufgenommen 2026" oder
     "Folgen aus 2026" filtern `recorded_year` (oder `recorded_at` von 2026-01-01
@@ -1548,6 +1618,9 @@ def _selected_tools(
                 spec["parameters"]["properties"]["source"] = {
                     "type": "string", "enum": ["timer"], "description": "Timer only."
                 }
+    # This ends a turn locally, even for restricted accounts. It cannot
+    # dispatch a procedure or circumvent a required source for an answer.
+    entries.append(_CLARIFY)
     return entries, required
 
 
@@ -1573,6 +1646,9 @@ def _for_host(
     native = endpoint.get("api") == "ollama"
     window = _context_window(endpoint)
     messages = conversation.copy()
+    names = {tool["function"]["name"] for tool in tools}
+    if "library_search" in names and "describe_data" not in names:
+        messages[0] = {**messages[0], "content": messages[0]["content"] + chat_catalog.full_reference()}
     fit_conversation(messages, tools, window)
     remaining = sum(m["role"] == "tool" for m in messages)
     if not remaining:
@@ -1599,6 +1675,67 @@ def _for_host(
                 content = tool_content(results[message["result_index"]], budget)
             messages[index] = {"role": "tool", key: message[key], "content": content}
     return messages
+
+
+_IMDB_THRESHOLD = re.compile(
+    r"\bimdb(?:[- ]*(?:bewertung|rating|score))?\s*(>=|<=|>|<|=|über|unter|mindestens|höchstens)"
+    r"\s*(10|[0-9])(?:[.,](\d+))?\b", re.IGNORECASE,
+)
+
+
+def _series_threshold(question: str) -> tuple[str, float] | None:
+    if not re.search(r"\b(?:serien|series)\b", question, re.IGNORECASE):
+        return None
+    match = _IMDB_THRESHOLD.search(question)
+    if not match:
+        return None
+    op = match[1].casefold()
+    operators = {"über": ">", "unter": "<", "mindestens": ">=", "höchstens": "<="}
+    return operators.get(op, op), float(f"{match[2]}.{match[3] or '0'}")
+
+
+def _verified_series_count(calls: list[dict], results: list[dict], threshold: tuple[str, float]) -> int | None:
+    op, score = threshold
+    for call, result in zip(calls, results):
+        args = call["arguments"]
+        if (call["name"] != "query" or args.get("source") != "series" or not call["ok"]
+                or args.get("group_by") or args.get("aggregate") or result.get("ignored_arguments")
+                or result.get("total_exact") is False or not isinstance(result.get("total"), int)):
+            continue
+        conditions = args.get("filter")
+        if not isinstance(conditions, list):
+            continue
+        for condition in conditions:
+            if not isinstance(condition, dict) or condition.get("field") != "imdb_rating" or condition.get("op") != op:
+                continue
+            try:
+                if float(str(condition.get("value")).replace(",", ".")) == score:
+                    return result["total"]
+            except ValueError:
+                continue
+    return None
+
+
+def _bind_imdb_fields(arguments: dict) -> None:
+    """Keep the requested source consistent across a query and its archived jump."""
+    for key in ("filter", "aggregate", "sort", "select", "group_by"):
+        raw = arguments.get(key)
+        if isinstance(raw, str) and raw.lstrip().startswith(("[", "{")):
+            try:
+                raw = json.loads(raw)
+            except ValueError:
+                continue  # The query validator reports malformed JSON.
+        if raw is None:
+            continue
+        entries = raw if isinstance(raw, list) else [raw]
+        mapped = []
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("field") == "rating":
+                entry = {**entry, "field": "imdb_rating"}
+            elif isinstance(entry, str) and key in {"select", "sort", "group_by"}:
+                entry = re.sub(r"\brating\b", "imdb_rating", entry)
+            mapped.append(entry)
+        arguments[key] = mapped if isinstance(raw, list) else mapped[0]
 
 
 def _validated_calls(raw: object, names: set[str], timers_only: bool, offset: int) -> list[dict]:
@@ -1668,12 +1805,37 @@ async def chat(
         raise ValueError("chat needs at least one chat endpoint")
     http = client or _client()
     question = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
-    tools, required = _selected_tools(question, allow_queries, allowed_tools)
+    # A clicked choice can omit the source named in the original request.
+    selection = question
+    if len(messages) >= 3 and messages[-2].get("role") == "assistant":
+        for previous in messages[-2].get("tool_calls") or ():
+            if previous.get("name") == "ask_clarification" and question in previous["arguments"]["options"]:
+                selection = f"{messages[-3]['content']} {question}"
+    tools, required = _selected_tools(selection, allow_queries, allowed_tools)
+    imdb_only = bool(re.search(r"\bimdb\b", question, re.I)) and not re.search(
+        r"\b(?:tmdb|eigen\w*|persönlich\w*|nutzerbewertung\w*|benutzerwertung\w*|"
+        r"meine[nrms]? (?:bewertung\w*|sterne)|von mir bewertet|my rating|own|personal|user rating|"
+        r"(?:nicht|statt|not|instead of) (?:die |der |the )?imdb)\b",
+        question, re.IGNORECASE,
+    )
+    threshold = _series_threshold(question) if imdb_only else None
     timers_only = allowed_tools is not None and "library_search" not in allowed_tools
     conversation: list[dict] = [{"role": "system", "content": _prompt(now, tools)}]
-    for message in messages[-history:]:
+    if imdb_only:
+        conversation[0]["content"] += (
+            "\nDie Frage nennt ausdrücklich IMDb. Verwende für Bewertungen ausschließlich IMDb, "
+            "niemals eigene Sterne. Im query-Werkzeug heißt das Feld imdb_rating."
+        )
+    # Keep the preceding question and answer together even at history=2.
+    for message in messages[-(history + 1):]:
         role, content = message.get("role"), message.get("content")
         if role in {"user", "assistant"} and content:
+            if role == "assistant":
+                for call in message.get("tool_calls") or ():
+                    if call.get("name") == "ask_clarification":
+                        options = call["arguments"]["options"]
+                        if options:
+                            content += "\n" + "\n".join(f"{i}. {label}" for i, label in enumerate(options, 1))
             conversation.append({"role": role, "content": content})
     executed: list[dict] = []
     results: list[dict] = []
@@ -1760,12 +1922,16 @@ async def chat(
                 elif measured > 0:
                     budget = min(budget, host_slow, max(10.0, 2.5 * measured))
                 trial = _attempt_tools(tools, endpoint, allow_queries, query_used)
+                if any(t["function"]["name"] == "library_search" for t in trial) and (
+                    _context_window(endpoint) or any(c["name"] == "describe_data" for c in executed)
+                ):
+                    trial.append(chat_catalog.reference_tool())
                 wire = _for_host(conversation, trial, endpoint, results, result_chars)
                 fallback = last_error is not None or endpoint is not ordered[0]
                 if fallback:
                     progress("fallback", model=endpoint.get("model"))
                 progress("model", model=endpoint.get("model"))
-                hold = bool(missing or sent or _EPISODE_CLAIM.search(question)
+                hold = bool(missing or threshold or retried or sent or _EPISODE_CLAIM.search(question)
                             or any(c["name"] in {"series_episodes", "include_broadcast"} for c in executed))
                 attempt_started = time.monotonic()
                 try:
@@ -1820,9 +1986,39 @@ async def chat(
                     ),
                 })
                 continue
+            if threshold:
+                count = _verified_series_count(executed, results, threshold)
+                if count is None:
+                    if not retried and "query" in {item["function"]["name"] for item in trial}:
+                        retried = True
+                        conversation.append({"role": "assistant", "content": answer})
+                        conversation.append({"role": "user", "content": (
+                            f"Nicht belegt. Frage query mit source=series, Filter imdb_rating "
+                            f"{threshold[0]} {threshold[1]:g} und select=name,imdb_rating,episodes ab. "
+                            "Übernimm weitere verlangte Filter. Eigene Sterne sind kein Ersatz."
+                        )})
+                        continue
+                    return finish("Ich konnte die Serienauswahl nach IMDb nicht verifizieren.")
+                return finish(f"Serien mit bekannter IMDb-Bewertung {threshold[0]} {threshold[1]:g}: {count} Treffer.")
+            if not any(call["ok"] and call["name"] != "describe_data" for call in executed) and (
+                _NO_MATCH.search(answer) or _STATED_COUNT.search(answer)
+            ) and not answer.endswith("?"):
+                if not retried:
+                    retried = True
+                    conversation.append({"role": "assistant", "content": answer})
+                    conversation.append({"role": "user", "content": (
+                        "Die Trefferbehauptung ist nicht belegt. Prüfe sie mit dem passenden Werkzeug "
+                        "oder frage nach, falls die Anfrage unklar ist."
+                    )})
+                    continue
+                return finish("Ich konnte die Treffer nicht verifizieren.")
+            if results and all("error" in result for result in results):
+                return finish("Die Abfrage ist fehlgeschlagen. Ich konnte das Ergebnis nicht verifizieren.")
             if results:
                 wrong = misplaced_episodes(answer, results)
                 asked = unanswered_numbers(question, answer)
+                if wrong and retried:
+                    return finish("Ich konnte die Zuordnung von Folgennummer und Titel nicht verifizieren.")
                 if (wrong or asked) and not retried:
                     # One correction, never a loop: the row has the real value, so the
                     # model receives the correction directly.
@@ -1857,6 +2053,17 @@ async def chat(
                     conversation.append({"role": "user", "content": instruction})
                     continue
             reply, unverified = with_claim_check(answer, results, path_exists)
+            mismatch = _stated_count_mismatch(answer, results)
+            if unverified or mismatch:
+                if not retried:
+                    retried = True
+                    conversation.append({"role": "assistant", "content": answer})
+                    conversation.append({"role": "user", "content": (
+                        (mismatch or "Mindestens ein genannter Pfad ist unbelegt.")
+                        + " Korrigiere die Antwort ausschließlich anhand der vorliegenden Werkzeugdaten."
+                    )})
+                    continue
+                return finish("Ich konnte die Angaben nicht verifizieren.", unverified)
             return finish(reply, unverified)
 
         names = {entry["function"]["name"] for entry in trial}
@@ -1866,9 +2073,19 @@ async def chat(
         calls = _validated_calls(raw_calls, names, timers_only, len(executed))
         if not calls:
             return finish("Diese Werkzeuganfrage ist nicht erlaubt oder ungültig.")
+        if any(call["function"]["name"] == "ask_clarification" for call in calls):
+            only_reference = all(c["name"] == "describe_data" for c in executed)
+            clarification = _clarification(calls[0]["function"]["arguments"]) if len(calls) == 1 and only_reference else None
+            if clarification is None:
+                return finish("Bitte präzisiere deine Frage, damit ich die richtige Auswahl treffen kann.")
+            executed.append(clarification)
+            return finish(clarification["arguments"]["question"])
         fresh = []
         for call in calls:
-            key = json.dumps(call["function"], sort_keys=True, ensure_ascii=False)
+            function = call["function"]
+            if imdb_only and function["name"] == "query" and function["arguments"].get("source") in ("series", "library"):
+                _bind_imdb_fields(function["arguments"])
+            key = json.dumps(function, sort_keys=True, ensure_ascii=False)
             if key not in seen:
                 seen.add(key)
                 fresh.append(call)
@@ -1879,7 +2096,10 @@ async def chat(
             name = call["function"]["name"]
             arguments = call["function"]["arguments"]
             progress("tool", tool=name)
-            result = await run_tool(name, arguments)
+            if name == "describe_data":
+                result = chat_catalog.describe(arguments)
+            else:
+                result = await run_tool(name, arguments)
             if name == "offer_reconcile":
                 offer = {k: result[k] for k in ("estimate", "freshness", "note") if k in result}
             if name == "query":

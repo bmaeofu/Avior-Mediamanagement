@@ -288,6 +288,14 @@ Setting `reasoning: none` cuts `qwen3:8b` latency from 12-37 s down to 1.2-3.4 s
 
 Models that emit tool calls as plain prose or XML cannot drive the procedures (`spark-x2.5-4b-ctx8k-temp0` sometimes writes `<tool_calls><invoke name=...>` as text, and `qwen2.5-coder` prints raw JSON as text).
 
+When different interpretations would change the result, the chat can ask a short question before searching. Choose a suggested answer or type your own clarification. Only the latest open question has active choices, including after reopening the conversation. A selection sends a normal message, not an action. For example, “the last five episodes” may refer to recording order or first broadcast. An explicit correction takes precedence; a recording date is not evidence of a release date.
+
+For series queries, **IMDb** refers to the cached score for the series (0–10), not the median of your own episode ratings (1–5 stars). “IMDb > 7” excludes both 7.0 and series without a known score. Opening the Series tab from this result applies the same threshold.
+
+For a series IMDb threshold, chat checks that the actual query used the requested comparison and reports the database count, not a model estimate. A failed lookup is not an empty result. If a count contradicts the result or a recording path cannot be verified, chat requests a correction before publishing the answer and withholds an unresolved claim.
+
+Library-enabled chat receives a data dictionary covering the application's SQLite tables, the bundled film database, library and scheduling snapshots, and the search views. Each column has a type and meaning. The dictionary distinguishes storage fields from UI filters and the parameters, operators, groupings, sort orders and limits of the permitted tools. Hosts with a configured native Ollama context window can retrieve chapters with `describe_data` instead of loading the entire dictionary into each request. The dictionary contains definitions only, not account values, stored messages or credentials. It grants no SQL or additional data access.
+
 The model never starts a reconciliation directly: `offer_reconcile` displays a button showing the measured duration of the last cycle, and `/api/chat/reconcile` rejects requests without `confirmed=true`.
 
 ### AI search and assistants

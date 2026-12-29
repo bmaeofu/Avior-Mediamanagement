@@ -78,6 +78,7 @@ FIELDS: dict[str, dict[str, str]] = {
         "last_year": "number",
         "recorded_from": "date",
         "recorded_to": "date",
+        "imdb_rating": "number",
         "rating": "number",
         "mark_status": "text",
     },
@@ -110,6 +111,7 @@ DEFAULT_SELECT: dict[str, tuple[str, ...]] = {
         "last_year",
         "recorded_from",
         "recorded_to",
+        "imdb_rating",
         "rating",
         "mark_status",
     ),
@@ -125,17 +127,22 @@ class QueryError(ValueError):
     """A query the model can fix: the message names the valid choices."""
 
 
-# What a name does not say by itself. Short, because the whole schema travels
-# in every request; only the fields that were misread in practice.
+# One meaning per queryable field, shared by tool schemas and validation errors.
 HINTS: dict[str, dict[str, str]] = {
     "library": {
+        "title": "recording name, including episode title when present",
+        "path": "full recording path, not a series or work ID",
+        "width": "video width in pixels",
+        "height": "video height in pixels",
+        "duration_minutes": "recording runtime in minutes, not scheduled duration",
+        "film_db_tmdb_id": "numeric TMDb ID linked by the film database, not an IMDb ID",
         "year": "release year of the work, not when it was recorded",
         "recorded_at": "date it was recorded (broadcast)",
         "recorded_year": "year of recorded_at - use this for 'Aufnahmejahr'",
         "modified": "file modification time, not the recording date",
         "genre": "media-path bucket (Mediapfad): krimi, doku, spielfilm, serie, musik, unterhaltung",
         "content_genres": "canonical genres comma-separated; use contains for one genre such as Krimi",
-        "log_status": "quality verdict from the Avior log",
+        "log_status": "recording log format: current, outdated, missing or unknown, not error count",
         "resolution": "picture size string such as 1920x1080",
         "audio": "audio layout string: 5.1, 2.0 or 1.0 - use this for '5.1 Audio'",
         "audio_channels": "highest track count (6 for 5.1, 2 for 2.0)",
@@ -146,16 +153,24 @@ HINTS: dict[str, dict[str, str]] = {
         "mark_status": "account status: neu, schauen, gesehen or kein_interesse",
     },
     "epg": {
+        "title": "programme title", "subtitle": "EPG subtitle or episode",
+        "channel": "broadcast channel name", "start": "broadcast start", "stop": "broadcast end",
+        "reason": "reason for the classification, not the timer plan",
+        "is_series": "classified as an episode rather than a standalone work",
         "action": "decision of the rules: include, exclude, unresolved",
         "timer_action": "what the plan does: add, keep, skip, not-applicable",
         "timer_reason": "the plan's reason, verbatim",
     },
     "timer": {
+        "title": "timer title", "subtitle": "programme subtitle or episode",
+        "channel": "recording channel name", "start": "scheduled start", "stop": "scheduled end",
+        "reason": "why this recording was scheduled",
         "in_library": "a library copy of the work already exists",
         "runtime_minutes": "planned length, not measured",
         "status": "managed (created here) or external (never modified)",
     },
     "series": {
+        "name": "series title, not the individual episode name",
         "episodes": "distinct episodes in the library (a work counts as a series from two)",
         "seasons": "season numbers seen; null when no rule could name one",
         "genre": "predominant genre of its episodes",
@@ -163,7 +178,8 @@ HINTS: dict[str, dict[str, str]] = {
         "last_year": "latest production year among its episodes",
         "recorded_from": "earliest recording date among its episodes",
         "recorded_to": "latest recording date among its episodes",
-        "rating": "median of the account's episode ratings",
+        "imdb_rating": "IMDb score of the series, 0-10, null when unknown",
+        "rating": "median of the account's own episode ratings, 1-5 stars, never IMDb",
         "mark_status": "series status from the account's episode marks: neu, schauen, gesehen or kein_interesse",
     },
 }
@@ -193,9 +209,10 @@ def describe() -> str:
         "'year desc' or '-year, title'; without sort the library is ordered by "
         "title and EPG/timers by start. limit is 1-200 (default 50); total "
         "counts every match before the limit. Dates are ISO text and compare on "
-        "the day ('2026-11-01'). Missing values never match a comparison; "
-        "'exists' tests for them. With group_by, filter and sort by the aggregate "
-        "alias (sum_episodes), never by the raw field. The series source is "
+        "the day ('2026-11-01'). Text is case-insensitive; contains tests a substring, "
+        "in takes alternative exact values. exists=true tests presence, exists=false absence. "
+        "Missing values do not satisfy comparisons. Filter source fields before group_by; "
+        "sort groups by their key or aggregate alias (sum_episodes). The series source is "
         "already one row per series: grouping by name is never needed to count "
         "its episodes. A wrong field or operator is answered with the valid "
         "list - correct the query and call again."

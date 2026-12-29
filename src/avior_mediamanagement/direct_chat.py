@@ -129,6 +129,28 @@ async def direct_answer(
     allowed_tools: set[str], now: datetime,
 ) -> dict | None:
     """Return None for normal chat. Never discover or contact a model here."""
+    # Never treat a short answer to a clarification as an unrelated shortcut.
+    if history and any(call.get('name') == 'ask_clarification' for call in history[-1].get('tool_calls', [])):
+        return None
+    if not history and 'series_episodes' in allowed_tools and re.fullmatch(
+        r'(?:bitte )?(?:zeige? (?:mir )?)?(?:die )?(?:\d+ )?(?:letzten?|neuesten?) '
+        r'(?:\d+ )?(?:folgen|episoden) (?:der serie|von) .+',
+        ' '.join(question.split()), re.IGNORECASE,
+    ) and not re.search(
+        r'aufnahm|aufgenommen|ausstrahl|release|veröffentlicht|erschienen|bibliothek|library|'
+        r'bestand|episodenguide|folgennummer|staffel|sortiert|nach |gesendet|geplant|verfügbar',
+        question, re.IGNORECASE,
+    ):
+        from .chat import clarification_call
+
+        prompt = 'Nach welcher Reihenfolge soll ich die Folgen auswählen?'
+        answer = _answer(prompt)
+        answer['tool_calls'] = [clarification_call(prompt, [
+            'Nach Erstausstrahlung laut Episodenguide',
+            'Nach Aufnahmedatum in meiner Bibliothek',
+            'Nach Erstausstrahlung, nur Folgen in meiner Bibliothek',
+        ])]
+        return answer
     intent = _intent(question)
     if not intent:
         return None

@@ -152,16 +152,19 @@ for _name, _label in (("runtime", "Laufzeit"), ("rating", "eigene Sterne"), ("ja
     _DESCRIPTIONS[_name + "_max"] = _label + " bis"
 
 
-def _prompt(view: str, now: datetime, options: Options, dates: Mapping[str, str]) -> str:
+def filter_catalog(view: str) -> dict[str, list]:
+    """Field meanings and accepted values shared with the chat reference."""
     descriptions = _DESCRIPTIONS.copy()
     date_label = {"timers": "Timerstart", "planning": "Ausstrahlung", "mediathek": "Ausstrahlung"}.get(view, "Aufnahme")
     descriptions.update({
         "from": date_label + " ab", "to": date_label + " bis",
         "genre": "inhaltliches Genre" if view in ("mediathek", "movie-db") else "Mediapfad, nicht Inhalt",
     })
-    catalog = {
-        key: [descriptions[key], spec] for key, spec in _FIELDS[view].items()
-    }
+    return {key: [descriptions[key], spec] for key, spec in _FIELDS[view].items()}
+
+
+def _prompt(view: str, now: datetime, options: Options, dates: Mapping[str, str]) -> str:
+    catalog = filter_catalog(view)
     if view == "movie-db":
         hints = ("land = Produktionsland, nicht Sprache. q = Titel, text = Volltext. "
                  "Sci-Fi, Sci Fi und SciFi sind genre = Science Fiction, keine Titelbegriffe. "

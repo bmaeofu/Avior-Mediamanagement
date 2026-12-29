@@ -32,6 +32,28 @@ beforeEach(() => {
 });
 
 describe("interactive chat", () => {
+  it("sends a clarification once in its archived conversation without losing a draft", async () => {
+    const { chat } = setup();
+    const options = ["Nach Aufnahme", "Nach Erstausstrahlung"];
+    vi.mocked(api.getChat).mockResolvedValue({
+      ...thread, messages: [...thread.messages, {
+        role: "assistant", content: "Wie sortieren?",
+        tool_calls: [{ name: "ask_clarification", ok: true, arguments: { options } }],
+      }],
+    });
+    vi.mocked(api.sendChat).mockResolvedValue(answer);
+    await chat.continueArchivedChat("one", true);
+    expect(chat.chatChoices.value).toEqual(options);
+    chat.chatInput.value = "Draft";
+    await Promise.all([chat.chooseAnswer(options[1]), chat.chooseAnswer(options[0])]);
+    expect(api.sendChat).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.sendChat).mock.calls[0].slice(0, 2)).toEqual([
+      [{ role: "user", content: options[1] }], "one",
+    ]);
+    expect(chat.chatInput.value).toBe("Draft");
+    expect(chat.chatChoices.value).toEqual([]);
+  });
+
   it("streams a preview, commits the checked answer only, and sends just the next question", async () => {
     const { chat } = setup();
     vi.mocked(api.sendChat).mockResolvedValue(answer);

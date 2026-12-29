@@ -529,6 +529,29 @@ function seriesJump(
           unsupported.push(`name ${op}`);
         }
         break;
+      case "imdb_rating":
+      case "rating": {
+        const imdb = field === "imdb_rating";
+        const score = Number(value);
+        if (!Number.isFinite(score) || score < (imdb ? 0 : 1) || score > (imdb ? 10 : 5)
+          || (op === ">" && score === 10) || (op === "<" && score === 0)
+          || !(["=", ">=", "<="].includes(op) || (imdb && (op === ">" || op === "<")))) {
+          unsupported.push(`${field} ${op}`);
+          break;
+        }
+        // IMDb publishes tenths; the catalogue accepts inclusive bounds.
+        if (op === ">" || op === ">=" || op === "=") {
+          const key = imdb ? "minRating" : "minOwnRating";
+          const low = op === ">" ? (Math.floor(score * 10) + 1) / 10 : score;
+          preset[key] = String(Math.max(Number(preset[key] || 0), low));
+        }
+        if (op === "<" || op === "<=" || op === "=") {
+          const key = imdb ? "maxRating" : "maxOwnRating";
+          const high = op === "<" ? (Math.ceil(score * 10) - 1) / 10 : score;
+          preset[key] = String(Math.min(Number(preset[key] || 10), high));
+        }
+        break;
+      }
       case "episodes":
         if (!bounded(op, value, (v) => (minEpisodes = v), (v) => (maxEpisodes = v))) {
           unsupported.push(`episodes ${op}`);
@@ -565,8 +588,8 @@ function seriesJump(
   const sort = firstSort(args);
   if (sort) {
     const field: string = counts[sort.field] ?? sort.field;
-    if (field === "name" || field === "episodes" || field === "seasons") {
-      preset.sortField = field;
+    if (field === "name" || field === "episodes" || field === "seasons" || field === "imdb_rating" || field === "rating") {
+      preset.sortField = field === "imdb_rating" ? "rating" : field === "rating" ? "user_rating" : field;
       preset.sortDescending = sort.descending;
     }
   }

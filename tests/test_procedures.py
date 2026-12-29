@@ -2571,6 +2571,15 @@ def test_series_catalog_rating_range_filters() -> None:
         keys["Gamma"]: 9.0,
     }
 
+    from avior_mediamanagement import dataquery
+
+    rows = procedures_module.series_query_rows(base, ratings=user_ratings, series_ratings=ratings)
+    result = dataquery.run_query(
+        rows, source="series", filters=[{"field": "imdb_rating", "op": ">", "value": 7.5}],
+        select="name,imdb_rating,rating",
+    )
+    assert result["rows"] == [{"name": "Beta", "imdb_rating": 9.1, "rating": 6.0}]
+
     imdb_only = procedures_module.filter_series_catalog(
         base, imdb_rating_from=8.0, series_ratings=ratings, user_ratings=user_ratings
     )

@@ -17,6 +17,34 @@ def question(text, chat_id=None):
     return {'chat_id': chat_id, 'messages': [{'role': 'user', 'content': text}]}
 
 
+def test_ambiguous_series_order_is_clarified_before_lookup(tmp_path, monkeypatch):
+    app, _ = _movie_db_app(tmp_path, with_chat=True)
+    received = []
+
+    async def model(**kwargs):
+        received.append(kwargs["messages"])
+        return {"reply": "Keine belegten Erstausstrahlungsdaten.", "tool_calls": []}
+
+    monkeypatch.setattr(app_module.chat_module, "chat", model)
+
+    async def scenario(web):
+        await login(web, "admin")
+        text = "Bitte die 5 letzten Folgen der Serie Tatort anzeigen"
+        reply = (await web.post("/api/chat", json=question(text))).json()
+        assert not received
+        thread = (await web.get("/api/chats/" + reply["chat_id"])).json()
+        options = thread["messages"][-1]["tool_calls"][0]["arguments"]["options"]
+        assert any("Aufnahme" in option for option in options)
+        assert any("Erstausstrahlung" in option for option in options)
+        correction = "Nicht nach Aufnahme, sondern nach Erstausstrahlung"
+        await web.post("/api/chat", json=question(correction, reply["chat_id"]))
+        assert [m["content"] for m in received[0]] == [text, reply["reply"], correction]
+        await web.post("/api/chat", json=question("Die 5 zuletzt aufgenommenen Folgen der Serie Tatort"))
+        assert len(received) == 2
+
+    asyncio.run(_run(app, scenario))
+
+
 def test_history_is_authoritative_and_other_accounts_cannot_access_it(tmp_path, monkeypatch):
     app, _ = _movie_db_app(tmp_path, with_chat=True)
     app.state.users.create('reader', 'startpasswort-1', ROLE_RO, must_change_password=False)

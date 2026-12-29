@@ -127,9 +127,12 @@ ein kleines Fallback-Modell keine eigene Abfrage beginnt. Es führt weder SQL no
 Felder, Operatoren, Aggregate und die Zeilengrenze (200) stehen im Dienst, und
 eine unbekannte Angabe wird mit der Liste der gültigen beantwortet.
 
-Nur `recommend_films` nennt IMDb-Bewertungen, und zwar ausschließlich wenn die
-Filmdatenbank einen Wert liefert. Fehlt eine Bewertung, wird das offen gesagt
-und keine Zahl geschätzt.
+`query` on `series` uses the cached series IMDb score (`imdb_rating`, 0–10).
+`rating` is the account's median episode rating, not IMDb. On `library`,
+`imdb_rating` comes from the film database, `tmdb_rating` from the NFO and
+`rating` from personal marks. A missing rating is unknown, never a zero.
+The physical database dictionary is descriptive. Only fields exposed by an
+authorized tool can be used to query data. A failed query is not an empty result.
 
 ## 6. Regeln für Antworten
 
