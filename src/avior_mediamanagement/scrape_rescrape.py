@@ -30,14 +30,13 @@ def selection_updates(
     """Submit once. A failed poll does not mean the remote job stopped."""
     url = environment.get("AVIOR_DEDUP_URL", "").strip().rstrip("/")
     token = environment.get("AVIOR_DEDUP_API_TOKEN", "").strip()
-    if not url or not token:
-        raise RuntimeError("Avior-Dedup: AVIOR_DEDUP_URL und AVIOR_DEDUP_API_TOKEN konfigurieren.")
+    if not url:
+        raise RuntimeError("Avior-Dedup: AVIOR_DEDUP_URL konfigurieren.")
     jobs = f"{url}/api/selection/jobs"
     selected = set(paths)
     try:
-        with httpx.Client(
-            headers={"Authorization": f"Bearer {token}"}, timeout=15, trust_env=False
-        ) as client:
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        with httpx.Client(headers=headers, timeout=15, trust_env=False) as client:
             response = client.post(jobs, json={"action": action, "paths": paths})
             response.raise_for_status()
             job_id = response.json()["job_id"]

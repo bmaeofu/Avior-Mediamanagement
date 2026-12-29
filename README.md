@@ -622,7 +622,9 @@ In **Scrape Discrepancies**, use the **Recommendation** dropdown to show matchin
 
 **Add rating selected** updates existing NFOs. **Rescrape selected** creates new NFOs and then runs Add Rating. Both actions send only the action and selected library paths to Avior-Dedup. It supplies the model and fallback, keys, quotas, shared library, plot options and score thresholds. Save selection settings in Avior-Dedup's Scraper and Add Rating forms. Changes apply to the next job without redeploying Mediamanagement. Remove the obsolete `maintenance.scrape` block from older YAML files before upgrading.
 
-Set the same random `AVIOR_DEDUP_API_TOKEN` secret in both stacks. In Mediamanagement set `AVIOR_DEDUP_URL` to the server's base URL, e.g. `http://avior-dedup:8642` on a shared Docker network or `http://<server>:10011` via the published port. Use a trusted network or HTTPS. Both services must see the same recordings at identical `/media` paths. Deploy Avior-Dedup first.
+In Mediamanagement set `AVIOR_DEDUP_URL` to the server's base URL, e.g. `http://avior-dedup:8642` on a shared Docker network or `http://<server>:10011` via the published port. Both services must see the same recordings at identical `/media` paths. Deploy Avior-Dedup first.
+
+`AVIOR_DEDUP_API_TOKEN` is optional. Leave it unset in both stacks only on a trusted, isolated network: anyone who can reach Avior-Dedup can then start and inspect selection jobs. To require authentication, set the same random secret in both stacks and use a trusted network or HTTPS.
 
 Mediamanagement shows progress and per-file results and refreshes the metadata index for successful recordings. Failed processing leaves the original NFO intact. There is no local fallback or automatic resubmission. If polling loses contact, check the run in Avior-Dedup before starting another job.
 

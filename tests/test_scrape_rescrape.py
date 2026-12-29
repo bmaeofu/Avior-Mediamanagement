@@ -9,6 +9,28 @@ import httpx
 from avior_mediamanagement import scrape_rescrape
 
 
+@pytest.mark.parametrize("token", [None, "", "  ", "secret"])
+def test_selection_authentication_on_submit_and_poll(monkeypatch, token):
+    env = {"AVIOR_DEDUP_URL": "http://dedup"}
+    if token is not None:
+        env["AVIOR_DEDUP_API_TOKEN"] = token
+    path = "/media/test.mkv"
+
+    def respond(_transport, request):
+        expected = "Bearer secret" if token == "secret" else None
+        assert request.headers.get("Authorization") == expected
+        if request.method == "POST":
+            return httpx.Response(201, json={"job_id": "1"})
+        return httpx.Response(200, json={
+            "running": False, "total": 1, "done": 1, "ok": 1, "failed": 0,
+            "current": None, "error": None, "results": [{"path": path, "ok": True}],
+        })
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    status, = scrape_rescrape.selection_updates(env, "add_rating", [path])
+    assert status.ok == 1
+
+
 def test_unreachable_dedup_never_retries_or_changes_nfo(tmp_path, monkeypatch):
     recording = tmp_path / "Film.mkv"
     nfo = recording.with_suffix(".nfo")
