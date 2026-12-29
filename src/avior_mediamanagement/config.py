@@ -530,20 +530,32 @@ class _ServiceConfig(BaseModel):
     regex: list[_ServiceEndpoint] = Field(default_factory=list)
     chat_options: ChatConfig = ChatConfig()
     enabled: bool = False
-    minimum_confidence: float | None = Field(default=None, ge=0, le=1)
-    genre_prompt: str | None = None
 
 
 _service_refresh = Lock()
 
 
+def local_llm_policy(raw: object) -> dict[str, Any]:
+    """Only application policy may come from YAML, never service or provider settings."""
+    if not isinstance(raw, dict):
+        return {}
+    return {key: raw[key] for key in ("minimum_confidence", "genre_prompt") if key in raw}
+
+
 class LlmConfig(StrictModel):
     service_url: str = ""
+    minimum_confidence: float | None = Field(default=None, ge=0, le=1)
+    genre_prompt: str | None = None
     _snapshot: tuple[str, float, dict[str, Any]] | None = PrivateAttr(default=None)
 
     def __eq__(self, other: object) -> bool:
         # Discovery cache updates must not trigger a configuration reload.
-        return isinstance(other, LlmConfig) and self.service_url == other.service_url
+        return (
+            isinstance(other, LlmConfig)
+            and self.service_url == other.service_url
+            and self.minimum_confidence == other.minimum_confidence
+            and self.genre_prompt == other.genre_prompt
+        )
 
     @field_validator("service_url")
     @classmethod
@@ -583,14 +595,6 @@ class LlmConfig(StrictModel):
     @property
     def enabled(self) -> bool:
         return self.service_config().get("enabled", False)
-
-    @property
-    def minimum_confidence(self) -> float | None:
-        return self.service_config().get("minimum_confidence")
-
-    @property
-    def genre_prompt(self) -> str | None:
-        return self.service_config().get("genre_prompt")
 
 
 class PlayTarget(StrictModel):
@@ -848,7 +852,7 @@ def load_config(path: str | Path, environ: Mapping[str, str] | None = None) -> A
     data["server"] = server
 
     # Never merge a stale YAML provider or service address into deployment settings.
-    data["llm"] = {"service_url": env.get("LLM_SERVICE_URL") or ""}
+    data["llm"] = {**local_llm_policy(data.get("llm")), "service_url": env.get("LLM_SERVICE_URL") or ""}
 
     try:
         return AppConfig.model_validate(data)

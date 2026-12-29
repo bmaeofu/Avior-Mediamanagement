@@ -398,6 +398,14 @@ def test_invalid_or_credentialed_service_address_disables_discovery(tmp_path, ad
     assert llm.service_url == ""
 
 
+@pytest.mark.parametrize("value", [-0.01, 1.01])
+def test_llm_confidence_range_on_load(tmp_path, value):
+    data = valid_config()
+    data["llm"] = {"minimum_confidence": value}
+    with pytest.raises(ConfigError, match="minimum_confidence"):
+        load_config(write_config(tmp_path, data), {})
+
+
 def test_service_options_are_lazy_and_cached_but_not_serialized(tmp_path, monkeypatch) -> None:
     url = "http://service:8000/proxy/v1/config"
     endpoint = {"id": "chat-0", "api": "openai", "model": "large", "fallback": False}
@@ -413,7 +421,9 @@ def test_service_options_are_lazy_and_cached_but_not_serialized(tmp_path, monkey
         "enabled": True, "minimum_confidence": 0.75, "genre_prompt": "{genres}: {items}",
     }))
     monkeypatch.setattr(httpx, "get", get)
-    config = load_config(write_config(tmp_path, valid_config()), {
+    data = valid_config()
+    data["llm"] = {"minimum_confidence": 0.6, "genre_prompt": "Local: {items}", "api_key": "ignored"}
+    config = load_config(write_config(tmp_path, data), {
         "LLM_SERVICE_URL": "  http://service:8000/proxy/// ",
     })
     llm = config.llm
@@ -421,14 +431,18 @@ def test_service_options_are_lazy_and_cached_but_not_serialized(tmp_path, monkey
     get.assert_not_called()
 
     assert llm.service_config()["chat"] == [endpoint]
-    assert llm == type(llm)(service_url=llm.service_url)
+    assert llm == type(llm)(service_url=llm.service_url, minimum_confidence=0.6, genre_prompt="Local: {items}")
+    assert llm != llm.model_copy(update={"minimum_confidence": 0.7})
+    assert llm != llm.model_copy(update={"genre_prompt": "Changed"})
     assert llm.service_config()["decision"] == [decision]
     assert llm.service_config()["regex"] == [endpoint]
     assert llm.chat.allow_queries and llm.chat.preference == "fastest"
     assert llm.chat.result_chars == 6500 and llm.chat.history_messages == 6
     assert llm.chat.ready_timeout_seconds == 4 and llm.chat.load_timeout_seconds == 22
-    assert llm.enabled and llm.minimum_confidence == 0.75
-    assert llm.genre_prompt == "{genres}: {items}"
+    assert llm.enabled and llm.minimum_confidence == 0.6
+    assert llm.genre_prompt == "Local: {items}"
+    assert "minimum_confidence" not in llm.service_config()
+    assert "genre_prompt" not in llm.service_config()
     assert "llm" not in config.model_dump(mode="json")
     get.assert_called_once()
     assert get.call_args.args == (url,)

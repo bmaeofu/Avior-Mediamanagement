@@ -2089,6 +2089,51 @@ def test_public_config_hides_llm_and_config_save_strips_it(tmp_path: Path) -> No
     assert "llm" not in saved.json()["config"]
 
 
+def test_llm_epg_uses_local_confidence_on_reconcile(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    import avior_mediamanagement.app as app_module
+
+    path = tmp_path / "config.yaml"
+    write_config(path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["llm"] = {"minimum_confidence": 0.83}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    monkeypatch.setattr(LlmConfig, "service_config", lambda self: {"enabled": False, "minimum_confidence": 0.1})
+    classify = AsyncMock(wraps=app_module.classify_event)
+    monkeypatch.setattr(app_module, "classify_event", classify)
+    app = create_app(path, tmp_path / "state", client=FakeDvbms(), library_scanner=empty_library,
+                     start_scheduler=False, environment={"LLM_SERVICE_URL": "http://llm.test"})
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            await app.state.timer_service.reconcile_once()
+
+    asyncio.run(run())
+    assert classify.await_args.args[3] == 0.83
+
+
+def test_config_save_preserves_local_llm_policy_without_provider_settings(tmp_path):
+    path = tmp_path / "config.yaml"
+    write_config(path)
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    policy = {"genre_prompt": "Local {items}", "minimum_confidence": 0.0}
+    data["llm"] = {**policy, "api_key": "secret"}
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    app = create_app(path, tmp_path / "state", client=FakeDvbms(), start_scheduler=False)
+
+    async def run():
+        async with app.router.lifespan_context(app):
+            service = app.state.timer_service
+            data.pop("llm")
+            await service.update_config(yaml.safe_dump(data))
+            assert yaml.safe_load(path.read_text(encoding="utf-8"))["llm"] == policy
+            data["llm"] = {"minimum_confidence": 1.0, "service_url": "http://stale"}
+            await service.update_config(yaml.safe_dump(data))
+            assert yaml.safe_load(path.read_text(encoding="utf-8"))["llm"] == {"minimum_confidence": 1.0}
+
+    asyncio.run(run())
+
+
 def test_external_matching_timer_counts_toward_movie_cap(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     write_config(config_path)
@@ -7148,6 +7193,28 @@ def test_decisions_genre_batch_reads_noul_probabilities(monkeypatch) -> None:
     assert str(captured["url"]).endswith("/v1/decisions")
     assert captured["json"]["id"] == "fallback" and not captured["headers"]
     assert "1__g4" in captured["json"]["questions"]
+
+
+def test_decision_policy_rejection_stops_genre_and_discrepancy_fallback(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    import avior_mediamanagement.app as app_module
+
+    sent = []
+
+    def reject(url, **kwargs):
+        sent.append(kwargs["json"]["id"])
+        return httpx.Response(422, text="private")
+
+    monkeypatch.setattr(httpx, "post", reject)
+    routes = [app_module.ConfiguredEndpoint("decisions", "http://test/v1", name, name, 5)
+              for name in ("primary", "backup")]
+    with pytest.raises(HTTPException) as genre:
+        app_module._llm_genre_batch(app_module._genre_providers(routes, "{items}"), ["Film"], asyncio.run)
+    with pytest.raises(HTTPException) as discrepancy:
+        app_module._llm_discrepancy_batch(routes, ["Film"])
+    assert genre.value.status_code == discrepancy.value.status_code == 422
+    assert sent == ["primary", "primary"]
 
 
 def test_decisions_genre_batch_returns_none_on_http_error(monkeypatch) -> None:

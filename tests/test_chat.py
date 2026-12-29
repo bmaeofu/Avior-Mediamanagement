@@ -366,7 +366,6 @@ def test_json_posts_only_service_id_and_completion_options(monkeypatch, api) -> 
         assert json.loads(request.content) == {
             "model": "chat-1",
             "messages": [{"role": "user", "content": "JSON"}],
-            "temperature": 0,
         }
         return _completion('{"id":1}')
 
@@ -829,6 +828,43 @@ def test_a_host_that_failed_is_named_in_the_answer() -> None:
     skipped = result["skipped"]
     assert any(entry["model"] == "gemini-2.5-flash" for entry in skipped)
     assert any("500" in str(entry["reason"]) for entry in skipped)
+
+
+def test_chat_explicit_zero_temperature_overrides_service_default():
+    from avior_mediamanagement.chat import _turn
+
+    def handler(request):
+        assert json.loads(request.content)["temperature"] == 0
+        return _completion("ok")
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await _turn(client, _endpoint(), [{"role": "user", "content": "Hallo"}], None, temperature=0)
+
+    assert asyncio.run(run())["content"] == "ok"
+
+
+def test_chat_policy_rejection_never_replays_stream_or_switches_route():
+    from fastapi import HTTPException
+
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(422, text="stream rejected: private")
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            await chat(
+                endpoints=[_endpoint(), _endpoint(index=1)],
+                messages=[{"role": "user", "content": "Hallo"}],
+                run_tool=_no_tool, client=client, emit=lambda event: None,
+            )
+
+    with pytest.raises(HTTPException) as caught:
+        asyncio.run(run())
+    assert caught.value.status_code == 422 and "private" not in caught.value.detail
+    assert len(sent) == 1 and sent[0]["stream"] and "temperature" not in sent[0]
 
 
 def test_a_rejected_request_names_the_host_answer() -> None:

@@ -90,7 +90,35 @@ def test_invalid_or_uneditable_proposals_are_not_returned(web, monkeypatch, bad)
     assert "rule" not in result.json()
 
 
+def test_disabled_regex_does_not_send_examples_to_chat(web, monkeypatch):
+    turn = AsyncMock(return_value={"content": "Tatort"})
+    monkeypatch.setattr(chat, "_turn", turn)
+    result = web.post("/api/rules/regex-suggest", json={"description": "Tatort"})
+    assert result.status_code == 503 and "disabled" in result.json()["detail"].lower()
+    turn.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", ["suggest", "regex-suggest"])
+def test_llm_policy_rejection_stops_assistant_fallback(web, monkeypatch, path):
+    routes = [{"id": name, "api": "ollama", "model": name} for name in ("local", "backup")]
+    monkeypatch.setattr(LlmConfig, "service_config", lambda self: {"chat": routes, "regex": routes})
+    sent = []
+
+    def reject(request):
+        sent.append(json.loads(request.content)["model"])
+        return httpx.Response(422, text="private")
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(reject), **kw))
+    result = web.post(f"/api/rules/{path}", json={"description": "Tatort"})
+    assert result.status_code == 422 and "private" not in result.text
+    assert sent == ["local"]
+
+
 def test_service_regex_checks_negative_examples_and_keeps_generation_limits(web, monkeypatch):
+    monkeypatch.setattr(LlmConfig, "service_config", lambda self: {
+        "regex": [{"id": "regex-0", "api": "ollama", "model": "qwen"}],
+    })
     sent = []
 
     def reply(request):
@@ -105,7 +133,7 @@ def test_service_regex_checks_negative_examples_and_keeps_generation_limits(web,
         "description": "No Tatort", "examples": [{"text": "Tatort", "match": False}],
     })
     assert result.json()["examples"][0]["ok"] is False
-    assert sent[0]["model"] == "chat-0"
+    assert sent[0]["model"] == "regex-0"
     assert sent[0]["temperature"] == 0.2
     assert sent[0]["max_tokens"] == 200
     assert "options" not in sent[0] and "keep_alive" not in sent[0]

@@ -19,6 +19,7 @@ from typing import Awaitable, Callable, Mapping, Sequence
 from weakref import WeakKeyDictionary
 
 import httpx
+from fastapi import HTTPException
 
 from . import chat_catalog, dataquery, llm_metrics
 from .procedures import PROCEDURES
@@ -174,6 +175,12 @@ def is_chat_endpoint(endpoint: Mapping[str, object]) -> bool:
     )
 
 
+def raise_for_policy(response: httpx.Response) -> None:
+    """A rejected request must bypass transport retries and model fallback."""
+    if response.status_code == 422:
+        raise HTTPException(422, "Der LLM-Dienst hat die Anfrage abgelehnt. Bitte die Einstellungen prüfen.")
+
+
 async def _turn(
     http: httpx.AsyncClient,
     endpoint: Mapping[str, object],
@@ -193,13 +200,12 @@ async def _turn(
     task = llm_metrics.current_task.get()
     if tools is None and task == "chat":
         task = "json"
-    if temperature is None:
-        temperature = 0 if tools is None else 0.2
     body: dict[str, object] = {
         "model": endpoint["service_id"],
         "messages": conversation,
-        "temperature": temperature,
     }
+    if temperature is not None:
+        body["temperature"] = temperature
     if tools:
         body["tools"] = tools
         body["tool_choice"] = "auto"
@@ -213,6 +219,7 @@ async def _turn(
     try:
         async with http.stream("POST", url, json=body, timeout=timeout) as response:
             if response.is_error:
+                raise_for_policy(response)
                 timed_out = response.status_code in {408, 504}
                 await response.aread()
             response.raise_for_status()
@@ -1643,7 +1650,7 @@ async def chat(
                     )
                 except httpx.HTTPStatusError as error:
                     if not (
-                        streaming and error.response.status_code in {400, 422}
+                        streaming and error.response.status_code == 400
                         and "stream" in error.response.text.casefold()
                     ):
                         raise

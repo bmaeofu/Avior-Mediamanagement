@@ -272,6 +272,7 @@ from .config import (
     RecordingPoolConfig,
     ShortPoolConfig,
     load_config,
+    local_llm_policy,
 )
 from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
@@ -1309,17 +1310,20 @@ class TimerApplication:
         return replaced
 
     async def update_config(self, content: str) -> AppConfig:
-        # The LLM block is environment configuration and must never be written
-        # into the policy document (neither by the GUI nor by an API client).
+        # The GUI omits the LLM block. Preserve local policy, never provider settings.
         try:
             parsed_content = yaml.safe_load(content)
         except yaml.YAMLError:
             parsed_content = None
-        if isinstance(parsed_content, dict) and "llm" in parsed_content:
-            parsed_content.pop("llm", None)
-            content = yaml.safe_dump(
-                parsed_content, allow_unicode=True, sort_keys=False
+        if isinstance(parsed_content, dict):
+            supplied = "llm" in parsed_content
+            policy = local_llm_policy(
+                parsed_content.pop("llm") if supplied else self.config.llm.model_dump(exclude_none=True)
             )
+            if policy:
+                parsed_content["llm"] = policy
+            if supplied or policy:
+                content = yaml.safe_dump(parsed_content, allow_unicode=True, sort_keys=False)
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Path | None = None
         try:
@@ -1583,7 +1587,7 @@ class TimerApplication:
                     description_by_movie.setdefault(movie, event.description)
             policy = await asyncio.to_thread(config.llm.service_config) if self.llm else {}
             classifier = self.llm if policy.get("enabled") else None
-            minimum_confidence = policy.get("minimum_confidence") or 0.0
+            minimum_confidence = config.llm.minimum_confidence or 0.0
             decisions = []
             for position, event in enumerate(epg_events):
                 fallback = (
@@ -2156,8 +2160,7 @@ class TimerApplication:
     def public_config(self) -> dict[str, object]:
         """The configuration as every role may read it: no credentials.
 
-        The DVBMS password, the user info of the Mongo URL and the complete LLM
-        block are deployment environment, never part of the policy document.
+        Hide the DVBMS password, Mongo user info and the server-managed LLM block.
         """
         data = self.config.model_dump(mode="json")
         data.pop("llm", None)
@@ -4176,6 +4179,7 @@ class ConfiguredEndpoint:
             json={"id": self.service_id, "input_text": text, "questions": questions},
         )
         if response.status_code != 200:
+            chat_module.raise_for_policy(response)
             raise RuntimeError("Decision service unavailable")
         payload = response.json()
         if not isinstance(payload, dict) or not isinstance(payload.get("answers"), dict):
@@ -7430,9 +7434,7 @@ def create_app(
         config = service.config
         endpoints = await asyncio.to_thread(_routes, config, "regex")
         if not endpoints:
-            endpoints = await asyncio.to_thread(chat_endpoints, config, for_job=True)
-        if not endpoints:
-            raise HTTPException(status_code=400, detail="No compatible chat model configured.")
+            raise HTTPException(status_code=503, detail="Regex suggestions are disabled or unavailable.")
 
         examples = [
             entry
