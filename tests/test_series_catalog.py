@@ -45,9 +45,53 @@ def test_parse_guide_assigns_running_numbers_and_titles() -> None:
     ]
 
 
+def test_guide_uses_original_premiere_and_keeps_regular_seasonless_numbers():
+    entries = parse_guide("""
+    <a href="/tatort/folgen/1-taxi-95653"><span itemprop="name">Taxi nach Leipzig</span>
+      <div role="cell"></div></a>
+    <a href="/tatort/folgen/1352-helden-1923615" title="57.30 Dann sind wir Helden">
+      <div role="cell" itemprop="episodeNumber" content="30"></div>
+      <div role="cell"><span itemprop="name">Dann sind wir Helden</span></div>
+      <div role="cell" title="ARD Mediathek">27.12.2026</div></a>
+    <a href="/tatort/folgen/1359-engelsgesichter-1935500">
+      <span itemprop="name">Engelsgesichter</span><div role="cell">05.02.2027</div></a>
+    <a href="/tatort/folgen/1360-tba-999"><span itemprop="name">TBA</span>
+      <div role="cell">31.02.2027</div></a>
+    <a href="/tatort/folgen/1-fahrerflucht-95640"><span itemprop="name">Fahrerflucht</span>
+      <div role="cell">19.05.1985</div></a>
+    """)
+    assert [(e["running"], e["title"], e.get("first_aired")) for e in entries] == [
+        (1, "Taxi nach Leipzig", None),
+        (1352, "Dann sind wir Helden", "2026-12-27"),
+        (1359, "Engelsgesichter", "2027-02-05"),
+        (1360, "TBA", None),
+    ]
+    assert EpisodeGuide.from_entries(entries).lookup(number=1352) == (0, 1352)
+
+
+def test_numbered_special_does_not_replace_first_regular_episode():
+    entries = parse_guide("""
+    <a href="/series/folgen/1x01-pilot-1" title="1.01 Pilot"></a>
+    <a href="/series/folgen/1-special-2" title="1 Special"></a>
+    """)
+    assert EpisodeGuide.from_entries(entries).lookup(number=1) == (1, 1)
+
+
+def test_guide_uses_original_date_instead_of_german_premiere():
+    entries = parse_guide("""
+    <a href="/suits/folgen/1x01-doppeltes-spiel-1-260039">
+      <div role="cell"><span itemprop="name">Doppeltes Spiel (1)</span></div>
+      <div role="cell" title="Fox Channel">07.01.2013<span class="episodenliste-schmal"> 23.06.2011</span></div>
+      <div role="cell" lang="en" class="episodenliste-2019-episodentitel">Pilot (1)</div>
+      <div role="cell" title="USA Network">23.06.2011</div></a>
+    """)
+    assert entries[0]["first_aired"] == "2011-06-23"
+
+
 SAMPLE_SERIENJUNKIES = """
 <div class="sjf-show-seasons-episode">
   <div class="sjf-show-seasons-code">1x01</div>
+  <div class="sjf-show-seasons-date"> 23. Juni 2011 </div>
   <div class="sjf-show-seasons-title-en"><a href="/suits/1x01-pilot.html">Pilot</a></div>
   <div class="sjf-show-seasons-title-de"><a href="/suits/1x01-pilot.html">Doppeltes Spiel</a></div>
 </div>
@@ -61,7 +105,7 @@ SAMPLE_SERIENJUNKIES = """
 
 def test_parse_serienjunkies_reads_german_titles() -> None:
     assert parse_serienjunkies(SAMPLE_SERIENJUNKIES) == [
-        {"running": 1, "season": 1, "episode": 1, "title": "Doppeltes Spiel"},
+        {"running": 1, "season": 1, "episode": 1, "title": "Doppeltes Spiel", "first_aired": "2011-06-23"},
         {
             "running": 2,
             "season": 1,
@@ -108,6 +152,9 @@ def test_fetch_imdb_reads_season_pages(monkeypatch) -> None:
 [1](https://www.imdb.com/title/tt0889263/episodes/?season=1&ref_=ttep)
 [2](https://www.imdb.com/title/tt0889263/episodes/?season=2&ref_=ttep)
 #### [S1.E1 ∙ Schwarzer Staub](https://www.imdb.com/title/tt0334955/?ref_=ttep_ep_1)
+
+Wed, Sep 4, 2002
+
 #### [S1.E2 ∙ Ein begrabener Hund](https://www.imdb.com/title/tt0337883/?ref_=ttep_ep_2)
 """
         return "#### [S2.E1 ∙ Tausendschönchen](https://www.imdb.com/title/tt0337884/?ref_=ttep_ep_3)"
@@ -116,7 +163,7 @@ def test_fetch_imdb_reads_season_pages(monkeypatch) -> None:
     url, guide = fetch_imdb("Bloch", 8.0)
     assert url == "https://www.imdb.com/title/tt0889263/episodes/"
     assert guide == [
-        {"running": 1, "season": 1, "episode": 1, "title": "Schwarzer Staub"},
+        {"running": 1, "season": 1, "episode": 1, "title": "Schwarzer Staub", "first_aired": "2002-09-04"},
         {"running": 2, "season": 1, "episode": 2, "title": "Ein begrabener Hund"},
         {"running": 3, "season": 2, "episode": 1, "title": "Tausendschönchen"},
     ]
@@ -748,6 +795,43 @@ def test_catalog_refreshes_cached_seasonless_guide_once(
     assert refreshed.by_running[1] == (1, 1)
 
 
+def test_catalog_refreshes_legacy_dates_once_and_keeps_mapping_on_failure(tmp_path, monkeypatch):
+    catalog = SeriesEpisodeCatalog(tmp_path / "guide.sqlite")
+    entries = [{"season": 1, "episode": 1, "running": 1, "title": "Pilot"}]
+    with __import__("sqlite3").connect(catalog.path) as connection:
+        connection.execute(
+            "INSERT INTO series_episode_guide (series_key, name, episodes_json, fetched_at)"
+            " VALUES (?, ?, ?, ?)", ("test", "Test", json.dumps(entries), time.time()),
+        )
+    assert catalog.get("test").needs_refresh
+    monkeypatch.setattr(series_catalog, "SOURCES", (("offline", lambda *_: None),))
+    assert not catalog.ensure("test", "Test")
+    assert catalog.get("test").lookup(title="Pilot") == (1, 1)
+    monkeypatch.setattr(series_catalog, "SOURCES", (("online", lambda *_: ("url", entries)),))
+    assert catalog.ensure("test", "Test")
+    assert not catalog.get("test").needs_refresh
+    assert not catalog.ensure("test", "Test")
+
+
+def test_catalog_retains_dated_guide_over_undated_season_mapping(tmp_path, monkeypatch):
+    catalog = SeriesEpisodeCatalog(tmp_path / "guide.sqlite")
+    dated = [{"season": 0, "episode": 1352, "running": 1352,
+              "title": "Dann sind wir Helden", "first_aired": "2026-12-27"}]
+    undated = [{"season": 57, "episode": 30, "running": 1, "title": "Dann sind wir Helden"}]
+    monkeypatch.setattr(series_catalog, "SOURCES", (
+        ("dated", lambda *_: ("first", dated)),
+        ("undated", lambda *_: ("second", undated)),
+    ))
+    assert catalog.ensure("tatort", "Tatort")
+    guide = catalog.get("tatort")
+    assert guide.lookup(number=1352) == (0, 1352)
+    assert guide.entries[0]["first_aired"] == "2026-12-27"
+    assert not guide.needs_refresh
+    monkeypatch.setattr(series_catalog, "SOURCES", (("undated", lambda *_: ("second", undated)),))
+    assert not catalog.ensure("tatort", "Tatort", force=True)
+    assert catalog.get("tatort").entries == guide.entries
+
+
 def test_catalog_does_not_retry_checked_seasonless_guide(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -764,7 +848,7 @@ def test_catalog_does_not_retry_checked_seasonless_guide(
                 "Seasonless",
                 "https://example.test/guide",
                 __import__("json").dumps(
-                    [{"running": 1, "season": 0, "episode": 1, "title": "Folge"}]
+                    [{"running": 1, "season": 0, "episode": 1, "title": "Folge", "first_aired": None}]
                 ),
                 time.time(),
             ),
@@ -785,7 +869,7 @@ def test_catalog_refreshes_guide_after_ttl_and_on_force(
     tmp_path: Path, monkeypatch
 ) -> None:
     catalog = SeriesEpisodeCatalog(tmp_path / "library-metadata.sqlite")
-    entries = [{"running": 1, "season": 1, "episode": 1, "title": "Pilot"}]
+    entries = [{"running": 1, "season": 1, "episode": 1, "title": "Pilot", "first_aired": None}]
     with __import__("sqlite3").connect(catalog.path) as connection:
         connection.execute(
             """

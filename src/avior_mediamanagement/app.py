@@ -7317,10 +7317,17 @@ def create_app(
 
     @app.get("/api/series-episodes")
     async def get_series_episodes(
-        request: Request, name: str, limit: int = 500, offset: int = 0
+        request: Request, name: str, limit: int = 500, offset: int = 0, order: str = "inventory"
     ):
-        """Every episode of one series: in the library, planned, upcoming."""
+        """Series inventory or a single ordered episode list, as in chat."""
         user = auth.current_user(request)
+        if order != "inventory":
+            if order not in {"first_aired", "first_aired_owned", "number", "recorded"}:
+                raise HTTPException(422, "Unbekannte Sortierung der Serienfolgen.")
+            return await dispatch(
+                "series_episodes", {"name": name, "limit": limit, "offset": offset, "order": order},
+                user.username if user else None, user,
+            )
         mark_user = user.username if user is not None else None
         library = service.last_library
         movies = library.movies if library is not None else ()

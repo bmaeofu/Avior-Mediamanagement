@@ -19,28 +19,46 @@ def question(text, chat_id=None):
 
 def test_ambiguous_series_order_is_clarified_before_lookup(tmp_path, monkeypatch):
     app, _ = _movie_db_app(tmp_path, with_chat=True)
-    received = []
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    entries = [
+        {"season": 0, "episode": n, "running": n, "title": f"Episode {n}", "first_aired": day}
+        for n, day in enumerate(["2024-01-01", "2024-01-03", "2024-01-02", "2024-01-04",
+                                 "2024-01-05", "2024-01-06", "2099-01-01"], 1)
+    ]
+    catalogue = app.state.timer_service.series_catalog
+    refreshes = []
+    monkeypatch.setattr(catalogue, "get", lambda key: EpisodeGuide.from_entries(
+        entries if refreshes else [{"season": 0, "episode": 1, "title": "Old"}], needs_refresh=not refreshes
+    ))
+    monkeypatch.setattr(catalogue, "ensure", lambda key, name: refreshes.append((key, name)) or True)
+    monkeypatch.setattr(app.state.timer_service, "pending_movies", lambda: pytest.fail("Pool is not the library"))
 
     async def model(**kwargs):
-        received.append(kwargs["messages"])
-        return {"reply": "Keine belegten Erstausstrahlungsdaten.", "tool_calls": []}
+        pytest.fail("An explicit ordering must not be reinterpreted")
 
     monkeypatch.setattr(app_module.chat_module, "chat", model)
 
     async def scenario(web):
         await login(web, "admin")
-        text = "Bitte die 5 letzten Folgen der Serie Tatort anzeigen"
+        text = "Bitte die 5 letzten Folgen der Serie Tatort anzeigen\nweisst Du was ich meine?"
         reply = (await web.post("/api/chat", json=question(text))).json()
-        assert not received
+        assert not refreshes
         thread = (await web.get("/api/chats/" + reply["chat_id"])).json()
         options = thread["messages"][-1]["tool_calls"][0]["arguments"]["options"]
         assert any("Aufnahme" in option for option in options)
         assert any("Erstausstrahlung" in option for option in options)
-        correction = "Nicht nach Aufnahme, sondern nach Erstausstrahlung"
-        await web.post("/api/chat", json=question(correction, reply["chat_id"]))
-        assert [m["content"] for m in received[0]] == [text, reply["reply"], correction]
-        await web.post("/api/chat", json=question("Die 5 zuletzt aufgenommenen Folgen der Serie Tatort"))
-        assert len(received) == 2
+        chosen = next(option for option in options if "Episodenguide" in option)
+        answer = (await web.post("/api/chat", json=question(chosen, reply["chat_id"]))).json()
+        assert refreshes == [("tatort", "Tatort")]
+        call, = answer["tool_calls"]
+        assert call["arguments"] == {"name": "Tatort", "order": "first_aired", "limit": 5}
+        view = json.loads(call["result"])
+        assert [row["number"] for row in view["rows"]] == [6, 5, 4, 2, 3]
+        assert "newest_recorded" not in view
+        assert all(not row["in_library"] for row in view["rows"])
+        assert "Erstausstrahlung" in answer["reply"]
+        assert any("Folgennummer" in option for option in options)
 
     asyncio.run(_run(app, scenario))
 

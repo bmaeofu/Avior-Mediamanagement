@@ -67,7 +67,7 @@ TABLES: dict[str, tuple[str, dict[str, str]]] = {
             "series_key": "TEXT Primary key: library series grouping key shared with series_imdb_rating.",
             "name": "TEXT Series name used for lookup.",
             "source_url": "TEXT Selected guide URL, if known.",
-            "episodes_json": "TEXT JSON array: season, episode, title and running (overall number, default 1-based position).",
+            "episodes_json": "TEXT JSON array: season, episode, title, running (overall number) and first_aired (ISO premiere date or null).",
             "fetched_at": "REAL Guide fetch time in Unix seconds for refresh decisions.",
             "season_checked": "INTEGER 1 if season information was checked, even if unavailable; 0 otherwise.",
         },

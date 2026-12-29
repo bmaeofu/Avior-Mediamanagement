@@ -102,7 +102,7 @@ const messageActions = computed<MessageActions[]>(() =>
       : null;
     const episodes = [...calls]
       .reverse()
-      .find((call) => call.name === "series_episodes");
+      .find((call) => call.name === "series_episodes" && (!call.arguments.order || call.arguments.order === "inventory"));
     const handoff = episodes && core.visibleTabs.value.some(tab => tab.value === "library")
       ? String(episodes.arguments.name ?? "").trim() || null
       : null;

@@ -127,6 +127,11 @@ ein kleines Fallback-Modell keine eigene Abfrage beginnt. Es führt weder SQL no
 Felder, Operatoren, Aggregate und die Zeilengrenze (200) stehen im Dienst, und
 eine unbekannte Angabe wird mit der Liste der gültigen beantwortet.
 
+`series_episodes` defaults to inventory. Use `order=first_aired` for published
+guide episodes or `first_aired_owned` for published episodes in the library.
+`recorded` sorts by recording date and `number` by episode number in the
+library. Use the requested `limit`. Never substitute one order for another.
+
 `query` on `series` uses the cached series IMDb score (`imdb_rating`, 0–10).
 `rating` is the account's median episode rating, not IMDb. On `library`,
 `imdb_rating` comes from the film database, `tmdb_rating` from the NFO and

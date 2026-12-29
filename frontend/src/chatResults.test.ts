@@ -11,6 +11,19 @@ const episode = { title: "Betrogen", play: [{ name: "desktop", url: "dvbplay://b
 const newer = { title: "Der Neue", play: [{ name: "desktop", url: "dvbplay://neue" }] };
 
 describe("chat result tables", () => {
+  it("shows a single guide list with dates and playback only for local copies", () => {
+    const groups = resultGroups([call("series_episodes", {
+      order: "first_aired", total: 2, rows: [
+        { episode: "New", first_aired: "2026-12-27", number: 1352, in_library: false },
+        { episode: "Owned", first_aired: "2026-12-18", number: 1350, in_library: true, path: "/media/Owned.mkv" },
+      ],
+    })], "admin");
+    expect(groups).toHaveLength(1);
+    expect(groups[0].rows[0].fields).toEqual({ first_aired: "2026-12-27", number: 1352, in_library: false });
+    expect(groups[0].rows[0].path).toBeUndefined();
+    expect(groups[0].rows[1].path).toBe("/media/Owned.mkv");
+  });
+
   it("pages from the archived slice, preserving original call indices, sort and selection", () => {
     const [group] = resultGroups([
       { name: "lookup", arguments: {}, ok: false },

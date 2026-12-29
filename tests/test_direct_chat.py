@@ -44,6 +44,42 @@ def test_timers_use_service_day_or_current_instant(question, args):
     assert json.loads(answer['tool_calls'][0]['result'])['rows'][0]['title'] == 'A'
 
 
+@pytest.mark.parametrize(("choice", "order"), [
+    ("Nicht nach Aufnahme, sondern nach Erstausstrahlung", "first_aired"),
+    ("Nach Erstausstrahlung, nur Folgen in meiner Bibliothek", "first_aired_owned"),
+    ("Nach Aufnahmedatum in meiner Bibliothek", "recorded"),
+    ("Nach Folgennummer", "number"),
+])
+def test_series_order_answer_is_binding(choice, order):
+    tools = TOOLS | {"series_episodes"}
+    tool = AsyncMock(return_value={"series": "Tatort", "order": order, "rows": [], "total": 0,
+                                  "guide_episode_count": 8, "undated_count": 8})
+    request = "Bitte die 5 letzten Folgen der Serie Tatort anzeigen"
+    prompt = ask(request, tool, allowed=tools)
+    response = ask(choice, tool, [{"role": "user", "content": request}, archived(prompt)], tools)
+    tool.assert_awaited_once_with("series_episodes", {"name": "Tatort", "limit": 5, "order": order})
+    if order.startswith("first_aired"):
+        assert "Erstausstrahlung" in response["reply"]
+        assert "Aufnahmedatum" not in response["reply"]
+
+
+def test_episode_order_can_be_reused_and_corrected_in_an_existing_chat():
+    tools = TOOLS | {"series_episodes"}
+    previous = {"role": "assistant", "content": "Tatort", "tool_calls": [{
+        "name": "series_episodes", "ok": True,
+        "arguments": {"name": "Tatort", "limit": 5, "order": "recorded"},
+    }]}
+    history = [{"role": "user", "content": "Nach Aufnahmedatum in meiner Bibliothek"}, previous]
+    tool = AsyncMock(return_value={"series": "Tatort", "order": "recorded", "rows": []})
+    ask("Bitte die 3 letzten Folgen der Serie Tatort anzeigen", tool, history, tools)
+    tool.assert_awaited_once_with("series_episodes", {"name": "Tatort", "limit": 3, "order": "recorded"})
+    tool.reset_mock()
+    ask("Nach Folgennummer", tool, history, tools)
+    tool.assert_awaited_once_with("series_episodes", {"name": "Tatort", "limit": 5, "order": "number"})
+    other = ask("Die letzten 5 Folgen von Wilder", tool, history, tools)
+    assert other["tool_calls"][0]["name"] == "ask_clarification"
+
+
 def test_last_cycle_uses_service_timezone():
     tool = AsyncMock(return_value={'last_cycle': {'at': '2026-06-30T22:04:00Z'}})
     answer = ask('Wann war der letzte Suchlauf?', tool)

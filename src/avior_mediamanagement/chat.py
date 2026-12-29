@@ -410,6 +410,9 @@ _VIEW_KEYS = (
     "genres_known",
     "freshness",
     "series",
+    "order",
+    "guide_episode_count",
+    "undated_count",
     "key",
     "library_count",
     "planned_count",
@@ -472,6 +475,32 @@ _ROW_KEYS = (
     "rule",
     "plan",
 )
+
+
+def episode_list_reply(result: Mapping[str, object]) -> str:
+    """Describe only the list the service selected, not a model's alternative."""
+    if result.get("error"):
+        return str(result["error"])
+    order = result.get("order")
+    label = {
+        "first_aired": "Erstausstrahlung laut Episodenguide",
+        "first_aired_owned": "Erstausstrahlung, nur in der Bibliothek",
+        "recorded": "Aufnahmedatum in der Bibliothek",
+        "number": "Folgennummer in der Bibliothek",
+    }.get(order)
+    if not label:
+        return "Ich konnte die gewünschte Reihenfolge nicht verifizieren."
+    series = result.get("series") or "Serie"
+    if not result.get("rows"):
+        if order in ("first_aired", "first_aired_owned") and not result.get("guide_episode_count"):
+            return f"{series}: Kein Episodenguide verfügbar."
+        if result.get("undated_count") and result["undated_count"] == result.get("guide_episode_count"):
+            return f"{series}: Im Episodenguide sind keine Daten zur Erstausstrahlung hinterlegt."
+        return f"{series}: Keine passenden Folgen für „{label}“."
+    reply = f"{series} – {label}, absteigend."
+    if result.get("undated_count") and order in ("first_aired", "first_aired_owned"):
+        reply += f" Ohne bestätigtes Datum nicht berücksichtigt: {result['undated_count']}."
+    return reply
 
 
 def result_view(
@@ -1128,8 +1157,10 @@ _LIBRARY_RULES = """6. Beantworte zuerst, was in den Werkzeugdaten steht. `fresh
     nennst du dem Operator nicht - die sind für dich, nicht für ihn.
     "Letzte" oder "neueste Folgen" ohne klare Reihenfolge: kläre zuerst, ob
     Erstausstrahlung, Aufnahmedatum oder Erstausstrahlung nur im Bestand gemeint
-    ist. Nur für zuletzt aufgenommene Folgen nutze `newest_recorded`, für höchste
-    Folgennummern `newest`. Release bedeutet Erstausstrahlung. Weder Aufnahmedatum
+    ist. Rufe `series_episodes` mit `limit` und `order` auf: first_aired für
+    Erstausstrahlung laut Guide, first_aired_owned für Erstausstrahlung nur im Bestand,
+    number für höchste Folgennummern im Bestand, recorded für zuletzt aufgenommene Folgen.
+    Verwende nur diese Liste, nie eine Ersatzliste. Weder Aufnahmedatum
     noch Folgennummer belegen das Releasedatum. Fehlt es, sage das ausdrücklich.
     "Die ersten" aus `oldest` - alle stehen fertig sortiert im Ergebnis. Nutze nicht `rows` dafür und
     sortiere nichts selbst um. Steht die gewünschte Angabe in keiner der Listen,
@@ -2116,6 +2147,10 @@ async def chat(
                 "result_index": len(results), "content": tool_content(result, result_chars),
             })
             results.append(result)
+        if len(fresh) == 1 and name == "series_episodes" and arguments.get("order") in {
+            "first_aired", "first_aired_owned", "number", "recorded",
+        }:
+            return finish(episode_list_reply(result))
         if any(c["name"] == "include_broadcast" and r.get("proposal") for c, r in zip(executed, results)):
             return finish("Noch nicht eingeplant. Bitte den Aufnahmevorschlag bestätigen.")
     return finish(

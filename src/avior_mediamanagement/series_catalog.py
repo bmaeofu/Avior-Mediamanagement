@@ -20,10 +20,9 @@ Sources are tried in order until one returns episodes:
 
 The first three sources are implemented; the registry makes adding the others
 a local change, and a failed source falls through to the next one. A guide with
-only season 0 (no season grouping on the site) is kept as a fallback, but later
-sources are tried for real season information. The result is stored once per
-series in library-metadata.sqlite, so the GUI never needs a network call after
-the first view.
+only season 0 (no season grouping on the site) is kept if it publishes premiere
+dates. Otherwise later sources are tried for real season information. Guides
+are cached per series in library-metadata.sqlite until the next refresh.
 
 Series-level IMDb ratings are separate: they are fetched only on demand for
 one selected series (never for the whole catalog) and cached in the same
@@ -47,6 +46,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import date
 from functools import wraps
 from html import unescape
 from pathlib import Path
@@ -62,6 +62,11 @@ _EPISODE_ROW = re.compile(
 _ITEMPROP_NAME = re.compile(
     r'<span\b[^>]*\bitemprop=["\']name["\'][^>]*>(?P<title>.*?)</span>',
     re.IGNORECASE | re.DOTALL,
+)
+_GUIDE_DATE_CELL = re.compile(
+    r'<div\b(?=[^>]*\brole=["\']cell["\'])(?![^>]*episodentitel)[^>]*>'
+    r'\s*(?:<span\b[^>]*>)?\s*(\d{1,2})\.(\d{1,2})\.(\d{4})\s*(?=<)',
+    re.IGNORECASE,
 )
 _TAG_TITLE = re.compile(r'\btitle=["\'](?P<title>[^"\']*)["\']', re.IGNORECASE)
 _OG_URL = re.compile(
@@ -161,6 +166,11 @@ _SJ_CODE = re.compile(
     r'(?P<season>\d+)x(?P<episode>\d+)\s*<',
     re.IGNORECASE,
 )
+_SJ_DATE = re.compile(
+    r'class="[^"]*\bsjf-show-seasons-date\b[^"]*"[^>]*>\s*'
+    r'(\d{1,2})\.\s*(\d{1,2}|[a-zä]+)(?:\.\s*|\s+)(\d{4})\s*<',
+    re.IGNORECASE,
+)
 _SJ_TITLE_DE = re.compile(
     r'class="[^"]*\bsjf-show-seasons-title-de\b[^"]*"[^>]*>(?P<body>.*?)</div>',
     re.IGNORECASE | re.DOTALL,
@@ -187,6 +197,28 @@ _IMDB_EPISODE = re.compile(
     r'(?P<title>.+?)\]\(https?://www\.imdb\.com/title/tt\d+/[^)]*\)',
     re.IGNORECASE | re.MULTILINE,
 )
+
+
+_IMDB_DATE = re.compile(
+    r"\s*(?:[A-Za-z]+,\s+)?([A-Za-z]+)\s+(\d{1,2}),\s+(\d{4})\b"
+)
+_MONTHS = {
+    name: number for number, name in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
+    )
+}
+_MONTHS.update({"mär": 3, "mai": 5, "okt": 10, "dez": 12})
+
+
+def _premiere(day: str, month: str, year: str) -> str | None:
+    """Parse full guide dates independently of the server locale."""
+    number = int(month) if month.isdecimal() else _MONTHS.get(month[:3].lower())
+    if not number:
+        return None
+    try:
+        return date(int(year), number, int(day)).isoformat()
+    except ValueError:
+        return None
 
 
 def _clean_text(value: str) -> str:
@@ -296,6 +328,9 @@ def parse_serienjunkies(html: str) -> list[dict[str, object]]:
                 "title": title,
             }
         )
+        published = _SJ_DATE.search(block)
+        if published and (aired := _premiere(*published.groups())):
+            entries[-1]["first_aired"] = aired
     return entries
 
 
@@ -347,7 +382,7 @@ def fetch_imdb(
                 remaining, executor.map(lambda number: _get(season_base + str(number), timeout), remaining)
             ):
                 pages[season] = page
-    entries: dict[tuple[int, int], str] = {}
+    entries: dict[tuple[int, int], dict[str, object]] = {}
     for season in seasons:
         page = pages[season]
         for match in _IMDB_EPISODE.finditer(page):
@@ -355,18 +390,19 @@ def fetch_imdb(
                 continue
             pair = (season, int(match.group("episode")))
             if pair not in entries:
-                entries[pair] = _markdown_text(match.group("title"))
+                entry: dict[str, object] = {
+                    "season": season, "episode": pair[1],
+                    "title": _markdown_text(match.group("title")),
+                }
+                published = _IMDB_DATE.match(page, match.end())
+                if published and (aired := _premiere(published[2], published[1], published[3])):
+                    entry["first_aired"] = aired
+                entries[pair] = entry
     if not entries:
         return None
-    guide = [
-        {
-            "season": season,
-            "episode": episode,
-            "running": index,
-            "title": entries[(season, episode)],
-        }
-        for index, (season, episode) in enumerate(sorted(entries), 1)
-    ]
+    guide = [entries[pair] for pair in sorted(entries)]
+    for index, entry in enumerate(guide, 1):
+        entry["running"] = index
     return (f"https://www.imdb.com/title/{series_id}/episodes/", guide)
 
 
@@ -957,7 +993,8 @@ def parse_guide(html: str) -> list[dict[str, object]]:
             int(season) if season is not None else 0,
             int(match.group("episode")),
         )
-        title = _guide_title(match.group("tag"), match.group("body"))
+        body = match.group("body")
+        title = _guide_title(match.group("tag"), body)
         if pair in by_pair:
             if not by_pair[pair]["title"] and title:
                 by_pair[pair]["title"] = title
@@ -968,8 +1005,18 @@ def parse_guide(html: str) -> list[dict[str, object]]:
             "running": len(entries) + 1,
             "title": title,
         }
+        # The original premiere follows the German one. Domestic shows often
+        # only have the German cell. Later specials can reuse regular numbers.
+        for cell in _GUIDE_DATE_CELL.finditer(body):
+            if aired := _premiere(*cell.groups()):
+                entry["first_aired"] = aired
         by_pair[pair] = entry
         entries.append(entry)
+    # Seasonless URLs encode absolute numbers, even across gaps. In mixed
+    # guides, specials must not overwrite earlier seasons' running numbers.
+    if not _has_season_info(entries):
+        for entry in entries:
+            entry["running"] = entry["episode"]
     return entries
 
 
@@ -1152,7 +1199,8 @@ class SeriesEpisodeCatalog:
         except (TypeError, ValueError):
             fetched_at = None
         needs_refresh = any(
-            not isinstance(item, dict) or "title" not in item for item in raw
+            not isinstance(item, dict) or "title" not in item or "first_aired" not in item
+            for item in raw
         )
         if not needs_refresh and not _has_season_info(raw) and not bool(row[1]):
             needs_refresh = True
@@ -1177,10 +1225,9 @@ class SeriesEpisodeCatalog:
         """
         if not series_key or not name:
             return False
-        if not force:
-            existing = self.get(series_key)
-            if existing is not None and not existing.needs_refresh:
-                return False
+        existing = self.get(series_key)
+        if not force and existing is not None and not existing.needs_refresh:
+            return False
         with self._lock:
             if series_key in self._pending:
                 return False
@@ -1195,7 +1242,7 @@ class SeriesEpisodeCatalog:
                     continue
                 if not found or not found[1]:
                     continue
-                if _has_season_info(found[1]):
+                if any(item.get("first_aired") for item in found[1]) or _has_season_info(found[1]):
                     selected = found
                     break
                 if fallback is None:
@@ -1204,6 +1251,13 @@ class SeriesEpisodeCatalog:
             if found is None:
                 return False
             url, guide = found
+            if (existing and any(item.get("first_aired") for item in existing.entries)
+                    and not any(item.get("first_aired") for item in guide)):
+                return False
+            # Explicit null distinguishes a checked, unknown premiere from a
+            # legacy guide that predates date extraction.
+            for item in guide:
+                item.setdefault("first_aired", None)
             with self._write_lock, sqlite3.connect(self.path) as connection:
                 connection.execute(
                     """

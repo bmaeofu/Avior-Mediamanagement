@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { request } from "../api";
 import { appendPage, canLoadMore, resultGroups, type ResultGroup, type ResultRow } from "../chatResults";
 import { useAppState } from "../composables/useAppState";
+import { dateLocaleTag } from "../composables/formatters";
 import { t } from "../i18n";
 import type { ChatMessage, ChatToolCall } from "../types";
 import { DataTable, RowActionBtn, SectionHeader, type DataTableColumn } from "./ui";
@@ -26,6 +27,7 @@ const headings = computed<Record<string, string>>(() => ({
 const labels = computed<Record<string, string>>(() => ({
   year: t("Year"), start: t("Start"), channel: t("Channel"), topic: t("Topic"),
   season: t("Season"), episode_in_season: t("Episode"), number: t("Episode number"),
+  first_aired: t("First broadcast"),
   recorded_at: t("Recorded"), duration_minutes: t("Length (min)"), runtime_minutes: t("Length (min)"),
   imdb_rating: t("IMDb"), tmdb_rating: t("TMDB"), my_rating: t("Rating"), my_status: t("Status"),
   genre: t("Genre"), genres: t("Genre"), content_genres: t("Genre"), types: t("Type"), media_type: t("Type"),
@@ -40,7 +42,7 @@ const tables = computed(() => groups.value.map(group => {
   const keys = new Set<string>();
   for (const row of group.rows) for (const key of Object.keys(row.fields)) keys.add(key);
   for (const key of keys) {
-    const date = key === "recorded_at" || key === "start";
+    const date = key === "recorded_at" || key === "start" || key === "first_aired";
     columns.push({
       key: `field-${key}`,
       label: key === "recorded_at" && group.name === "mediathek_search" ? t("Aired") : labels.value[key] ?? key.replaceAll("_", " "),
@@ -55,6 +57,7 @@ const tables = computed(() => groups.value.map(group => {
 function display(row: ResultRow, key: string) {
   const value = row.fields[key];
   if (value == null) return "-";
+  if (key === "first_aired") return new Date(String(value)).toLocaleDateString(dateLocaleTag(), { timeZone: "UTC" });
   if (key === "recorded_at" || key === "start") return core.formatDate(String(value));
   if (typeof value === "boolean") return value ? t("yes") : t("no");
   return value;

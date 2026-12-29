@@ -7,7 +7,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime
 
-from .chat import result_view
+from .chat import clarification_call, episode_list_reply, result_view
 
 
 # Match the entire question. A date, channel or extra condition we don't understand
@@ -124,33 +124,99 @@ def _play(call: dict, ordinal: str, en: bool) -> dict:
     return _answer(reply, 'play_recording', {'position': position}, {'rows': [selection]})
 
 
+_EPISODE_CHOICES = {
+    'Nach Erstausstrahlung laut Episodenguide': 'first_aired',
+    'Nach Aufnahmedatum in meiner Bibliothek': 'recorded',
+    'Nach Erstausstrahlung, nur Folgen in meiner Bibliothek': 'first_aired_owned',
+    'Nach Folgennummer in meiner Bibliothek': 'number',
+}
+_LATEST = re.compile(
+    r'(?:bitte )?(?:zeige? (?:mir )?)?(?:die )?(?:(?P<before>\d{1,3}|fünf) )?'
+    r'(?P<mode>letzten?|neuesten?|zuletzt aufgenommenen?|zuletzt veröffentlichten?) '
+    r'(?:(?P<after>\d{1,3}|fünf) )?(?:folgen|episoden) (?:der serie|von) '
+    r'(?P<name>.+?)(?: nach (?P<order>Erstausstrahlung|Release|Aufnahmedatum|Folgennummer))?'
+    r'(?: anzeigen| zeigen| auflisten)?[.?! ]*',
+    re.IGNORECASE,
+)
+
+
+async def _episode_list(question: str, history: Sequence[dict], run_tool) -> dict | None:
+    # Resolve a choice from the server's own thread, including older archived
+    # questions. Never let a model substitute a different list for that choice.
+    request = question
+    order = None
+    calls = history[-1].get('tool_calls', []) if history else []
+    previous = next((
+        c['arguments'] for c in reversed(calls)
+        if c.get('name') == 'series_episodes' and c.get('ok')
+        and isinstance(c.get('arguments', {}).get('name'), str)
+    ), None)
+
+    async def ordered(name: str, limit: int, mode: str) -> dict:
+        args = {'name': name, 'limit': limit, 'order': mode}
+        result = await run_tool('series_episodes', args)
+        return _answer(episode_list_reply(result), 'series_episodes', args, result_view(result, rows=limit))
+    if len(history) >= 2 and (previous or any(c.get('name') == 'ask_clarification' for c in calls)):
+        answer = question.strip().rstrip('.!?')
+        order = _EPISODE_CHOICES.get(answer)
+        if not order:
+            answer = answer.casefold().split('sondern ')[-1]
+            order = {
+                'folgennummer': 'number', 'episodennummer': 'number',
+                'erstausstrahlung': 'first_aired', 'release': 'first_aired',
+                'aufnahmedatum': 'recorded', 'aufnahme': 'recorded',
+            }.get(answer.removeprefix('nach '))
+        if order:
+            if previous:
+                size = str(previous.get('limit', ''))
+                limit = int(size) if re.fullmatch(r'[1-9]\d{0,2}', size) else 5
+                return await ordered(previous['name'], min(limit, 500), order)
+            request = history[-2]['content']
+    text = ' '.join(request.split())
+    text = re.sub(r'[?.! ]+wei(?:ss|ß)t du[,]? was ich meine[?.! ]*$', '', text, flags=re.IGNORECASE)
+    match = _LATEST.fullmatch(text)
+    if not match:
+        return None
+    name = match['name'].strip(' „“”\"')
+    if not name or re.search(
+        r'\b(?:nach|sortiert|bibliothek|library|staffel|aufgenommen|ausgestrahlt|seit|aus dem|verfügbar)\b',
+        name, re.IGNORECASE,
+    ):
+        return None
+    count = match['before'] or match['after'] or '5'
+    limit = 5 if count.casefold() == 'fünf' else int(count)
+    if not 1 <= limit <= 500:
+        return None
+    if not order:
+        mode = (match['order'] or match['mode']).casefold()
+        if 'aufgenommen' in mode or mode == 'aufnahmedatum':
+            order = 'recorded'
+        elif 'veröffentlicht' in mode or mode in ('release', 'erstausstrahlung'):
+            order = 'first_aired'
+        elif mode == 'folgennummer':
+            order = 'number'
+        elif (previous and previous['name'].casefold() == name.casefold()
+              and previous.get('order') in _EPISODE_CHOICES.values()):
+            order = previous['order']
+        else:
+            prompt = 'Nach welcher Reihenfolge soll ich die Folgen auswählen?'
+            reply = _answer(prompt)
+            reply['tool_calls'] = [clarification_call(prompt, list(_EPISODE_CHOICES))]
+            return reply
+    return await ordered(name, limit, order)
+
+
 async def direct_answer(
     question: str, history: Sequence[dict], run_tool: Callable[[str, dict], Awaitable[dict]],
     allowed_tools: set[str], now: datetime,
 ) -> dict | None:
     """Return None for normal chat. Never discover or contact a model here."""
-    # Never treat a short answer to a clarification as an unrelated shortcut.
+    if 'series_episodes' in allowed_tools:
+        episodes = await _episode_list(question, history, run_tool)
+        if episodes is not None:
+            return episodes
     if history and any(call.get('name') == 'ask_clarification' for call in history[-1].get('tool_calls', [])):
         return None
-    if not history and 'series_episodes' in allowed_tools and re.fullmatch(
-        r'(?:bitte )?(?:zeige? (?:mir )?)?(?:die )?(?:\d+ )?(?:letzten?|neuesten?) '
-        r'(?:\d+ )?(?:folgen|episoden) (?:der serie|von) .+',
-        ' '.join(question.split()), re.IGNORECASE,
-    ) and not re.search(
-        r'aufnahm|aufgenommen|ausstrahl|release|veröffentlicht|erschienen|bibliothek|library|'
-        r'bestand|episodenguide|folgennummer|staffel|sortiert|nach |gesendet|geplant|verfügbar',
-        question, re.IGNORECASE,
-    ):
-        from .chat import clarification_call
-
-        prompt = 'Nach welcher Reihenfolge soll ich die Folgen auswählen?'
-        answer = _answer(prompt)
-        answer['tool_calls'] = [clarification_call(prompt, [
-            'Nach Erstausstrahlung laut Episodenguide',
-            'Nach Aufnahmedatum in meiner Bibliothek',
-            'Nach Erstausstrahlung, nur Folgen in meiner Bibliothek',
-        ])]
-        return answer
     intent = _intent(question)
     if not intent:
         return None

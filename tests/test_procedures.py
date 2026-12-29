@@ -889,6 +889,136 @@ def test_series_episodes_splits_library_plan_and_airings() -> None:
     assert result["airing"][0]["plan"] == "skip"
 
 
+def test_series_episodes_pages_releases_after_filtering_and_matching_the_full_guide() -> None:
+    from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    guide = EpisodeGuide.from_entries([
+        {"running": 8, "season": 2, "episode": 1, "title": "Original", "first_aired": "2026-10-29"},
+        {"running": 9, "season": 2, "episode": 2, "title": "Überraschung!", "first_aired": "2026-10-30"},
+        {"running": 10, "season": 2, "episode": 3, "title": "Fehlt", "first_aired": "2026-10-30"},
+        {"running": 11, "season": 2, "episode": 4, "title": "Morgen", "first_aired": "2026-10-31"},
+        {"running": 12, "season": 2, "episode": 5, "title": "Offen", "first_aired": None},
+        {"running": 13, "season": 2, "episode": 6, "title": "Unbekannt"},
+    ])
+    marked = recording("Wilder (S02_E01) - Anderer Titel")
+    titled = recording("Wilder (10) - Überraschung")
+    options = dict(
+        decisions=[], timer_rows=[], library=[marked, titled, recording("Wilder - Morgen")],
+        episode_guide=guide, today=TODAY, read_sidecars=False,
+        patterns=load_config("config.example.yaml", {}).series.episode_patterns,
+    )
+    result = series_episodes("Wilder", order="first_aired", limit=2, **options)
+    assert result == {
+        "series": "Wilder", "key": "wilder", "order": "first_aired",
+        "total": 3, "returned": 2, "offset": 0, "limit": 2,
+        "undated_count": 2, "guide_episode_count": 6,
+        "rows": [
+            {"episode": "Fehlt", "number": 10, "season": 2, "episode_in_season": 3,
+             "first_aired": "2026-10-30", "in_library": False},
+            {"episode": "Überraschung!", "number": 9, "season": 2, "episode_in_season": 2,
+             "first_aired": "2026-10-30", "in_library": True, "path": str(titled.path)},
+        ],
+    }
+    page = series_episodes("Wilder", order="first_aired", limit=2, offset=2, **options)
+    assert page["total"] == 3 and page["returned"] == 1
+    assert page["rows"][0]["path"] == str(marked.path)
+    owned = series_episodes("Wilder", order="first_aired_owned", **options)
+    assert [row["number"] for row in owned["rows"]] == [9, 8]
+    assert owned["total"] == 2
+
+
+def test_series_episodes_does_not_claim_ambiguous_or_conflicting_titles() -> None:
+    from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    guide = EpisodeGuide.from_entries([
+        {"running": 1, "season": 1, "episode": 1, "title": "Pilot", "first_aired": "2025-01-01"},
+        {"running": 2, "season": 2, "episode": 1, "title": "Pilot", "first_aired": "2026-01-01"},
+    ])
+    result = series_episodes(
+        "Wilder", decisions=[], timer_rows=[], order="first_aired_owned", episode_guide=guide,
+        patterns=load_config("config.example.yaml", {}).series.episode_patterns,
+        library=[recording("Wilder - Pilot"), recording("Wilder (1) - Fremd"),
+                 recording("Wilder (2) - Pilot")], read_sidecars=False, today=TODAY,
+    )
+    assert [row["number"] for row in result["rows"]] == [2]
+
+
+def test_series_episodes_does_not_substitute_recordings_for_missing_release_dates() -> None:
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    movie = recording("Wilder - Pilot")
+    guide = EpisodeGuide.from_entries([{"season": 1, "episode": 1, "title": "Pilot"}])
+    for source, count in [(None, 0), (guide, 1)]:
+        result = series_episodes(
+            "Wilder", decisions=[], timer_rows=[], library=[movie], read_sidecars=False,
+            indexed_metadata={movie.path.as_posix(): {
+                "video_mtime": movie.modified, "recorded_at": "2026-10-28T15:00:00",
+            }},
+            episode_guide=source, order="first_aired", today=TODAY,
+        )
+        assert result["rows"] == [] and result["total"] == 0
+        assert result["guide_episode_count"] == result["undated_count"] == count
+
+
+def test_series_episodes_recorded_uses_latest_dated_copy_before_paging() -> None:
+    old = recording("Wilder - Pilot")
+    recent = replace(old, path=Path("/other") / old.path.name)
+    other = recording("Wilder - Zweite")
+    metadata = {
+        movie.path.as_posix(): {"video_mtime": movie.modified, "recorded_at": stamp}
+        for movie, stamp in [
+            (old, "2026-09-10T12:00:00"), (other, "2026-10-10T10:00:00"),
+            (recent, "2026-10-10T11:00:00"),
+        ]
+    }
+    options = dict(
+        decisions=[], timer_rows=[], library=[old, other, recent, recording("Wilder - Ohne Datum")],
+        indexed_metadata=metadata, read_sidecars=False, order="recorded", limit=1,
+    )
+    result = series_episodes("Wilder", **options)
+    assert result["total"] == 2 and result["returned"] == 1
+    assert result["rows"][0]["path"] == str(recent.path)
+    assert result["rows"][0]["recorded_at"] == "2026-10-10T11:00:00"
+    assert series_episodes("Wilder", offset=1, **options)["rows"][0]["episode"] == "Zweite"
+
+
+def test_series_episodes_matches_transcoded_full_title_only_with_guide_evidence():
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    movie = recording("Tatort Murot und das Gespenst")
+    guide = EpisodeGuide.from_entries([
+        {"running": 1350, "season": 0, "episode": 1350, "title": "Murot und das Gespenst", "first_aired": "2026-12-18"},
+        {"running": 1351, "season": 0, "episode": 1351, "title": "Die guten Leute", "first_aired": "2026-12-24"},
+    ])
+    result = series_episodes(
+        "Tatort", decisions=[], timer_rows=[], order="first_aired", episode_guide=guide,
+        today=date(2026, 12, 29), read_sidecars=False,
+        library=[movie, recording("Tatortreiniger Die guten Leute")],
+        indexed_metadata={movie.path.as_posix(): {"series_name": "Tatort: Murot und das Gespenst"}},
+    )
+    assert [row["in_library"] for row in result["rows"]] == [False, True]
+    assert result["rows"][1]["path"] == str(movie.path)
+
+
+def test_series_episodes_number_uses_guide_and_file_numbers_not_positions() -> None:
+    from avior_mediamanagement.config import load_config
+    from avior_mediamanagement.series_catalog import EpisodeGuide
+
+    guide = EpisodeGuide.from_entries([
+        {"running": 22, "season": 3, "episode": 1, "title": "Original"},
+    ])
+    result = series_episodes(
+        "Wilder", decisions=[], timer_rows=[], order="number", episode_guide=guide,
+        patterns=load_config("config.example.yaml", {}).series.episode_patterns,
+        library=[recording("Wilder (S03_E01) - Pilot"), recording("Wilder (15) - Zweite"),
+                 recording("Wilder - Ohne Nummer")], read_sidecars=False,
+    )
+    assert [row["number"] for row in result["rows"]] == [22, 15]
+    assert result["total"] == 2
+
+
 def test_an_unknown_series_returns_empty_lists() -> None:
     result = series_episodes(
         "Gibt es nicht",

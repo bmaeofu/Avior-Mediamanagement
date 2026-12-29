@@ -1543,7 +1543,7 @@ def test_series_guide_prefill_endpoint_runs_in_background(
                 "alpha",
                 "Alpha",
                 "https://example.test/alpha",
-                json.dumps([{"season": 1, "episode": 1, "title": "Pilot"}]),
+                json.dumps([{"season": 1, "episode": 1, "title": "Pilot", "first_aired": "2021-01-01"}]),
                 time.time(),
                 1,
             ),

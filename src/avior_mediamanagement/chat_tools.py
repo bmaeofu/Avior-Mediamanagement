@@ -303,12 +303,30 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
             })
         if name == "series_episodes":
             metadata_worker = service.library_metadata_worker
-            timer_rows = await once("timers", all_timer_rows)
-            movies = await recordings()
-            series_name = str(arguments.get("name") or "")
+            order = optional_text("order") or "inventory"
+            if order not in {"inventory", "first_aired", "first_aired_owned", "recorded", "number"}:
+                return {"error": "Unbekannte Sortierung der Serienfolgen."}
+            timer_rows = await once("timers", all_timer_rows) if order == "inventory" else []
+            movies = await recordings() if order == "inventory" else indexed_movies()
+            series_name = str(arguments.get("name") or "").strip()
             patterns = service.config.series.episode_patterns
             catalog_key = series_key(series_name, patterns)
-            guide = await once(("guide", catalog_key), asyncio.to_thread, service.series_catalog.get, catalog_key)
+
+            def load_guide():
+                catalog = service.series_catalog
+                current = catalog.get(catalog_key)
+                if order in {"first_aired", "first_aired_owned", "number"} and (
+                    current is None or current.needs_refresh
+                ):
+                    catalog.ensure(catalog_key, series_name)
+                    current = catalog.get(catalog_key)
+                return current
+
+            guide = await once(("guide", catalog_key, order), asyncio.to_thread, load_guide)
+            if order.startswith("first_aired") and (guide is None or guide.needs_refresh):
+                if service.series_catalog.is_pending(catalog_key):
+                    return {"error": "Der Episodenguide wird gerade aktualisiert. Bitte erneut versuchen."}
+                return {"error": "Die Erstausstrahlungsdaten konnten nicht aktualisiert werden."}
 
             def series_detail():
                 with metadata_worker.lock:
@@ -321,6 +339,7 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                         indexed_metadata=metadata_worker.rows,
                         episode_guide=guide,
                         read_sidecars=False,
+                        order=order,
                         offset=max(0, number(arguments.get("offset"), 0)),
                         # 500 is the procedure's own cap: a chat answer about "the newest"
                         # needs the end of the list, and a default of 100 hid it.
@@ -332,6 +351,8 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
 
             result = await asyncio.to_thread(series_detail)
             result["freshness"] = service.freshness()
+            if order != "inventory":
+                return await asyncio.to_thread(service.with_play_links, result)
             if (
                 guide is None
                 or guide.needs_refresh

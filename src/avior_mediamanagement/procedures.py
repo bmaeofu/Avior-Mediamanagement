@@ -37,10 +37,11 @@ from .rules import (
 )
 from .library import MovieFile, normalize_title, sidecar_series_fields
 from .probe import audio_layout
-from .series_catalog import EpisodeGuide
+from .series_catalog import EpisodeGuide, _title_lookup_keys, episode_title_key
 
 # The three sources a question can draw on.
 SCOPES = ("all", "library", "epg", "timer")
+_EPISODE_ORDERS = ("inventory", "first_aired", "first_aired_owned", "recorded", "number")
 
 PROCEDURES: list[dict[str, object]] = [
     {
@@ -178,7 +179,10 @@ PROCEDURES: list[dict[str, object]] = [
         "description": (
             "Answers 'is the film X in the media library' for a series, 'which "
             "episodes of X exist' and 'how many seasons with how many episodes'. "
-            "The service reduces both sides to the series key, returns library "
+            "For the latest released episodes use first_aired, or first_aired_owned "
+            "for releases in the library. Neither includes future or undated episodes. "
+            "Use recorded for recent recordings and number for highest episode numbers. "
+            "Those orders return only one paged list, rows. The default inventory returns library "
             "(recordings with path), planned (timers), airing (upcoming broadcasts "
             "with their rule decision), and per-season counts in `seasons`, "
             "`season_count`, `episodes_without_season` plus the cached guide "
@@ -191,6 +195,18 @@ PROCEDURES: list[dict[str, object]] = [
                 "type": "string",
                 "required": True,
                 "description": "Series name as the operator writes it, e.g. 'Kommissar Van der Valk'.",
+            },
+            {
+                "name": "order",
+                "type": "string",
+                "required": False,
+                "default": "inventory",
+                "values": list(_EPISODE_ORDERS),
+                "description": (
+                    "inventory: library, planned and airing lists; first_aired: latest releases "
+                    "with library availability; first_aired_owned: latest releases held; "
+                    "recorded: newest recordings; number: highest known library episode numbers."
+                ),
             },
             {
                 "name": "limit",
@@ -211,6 +227,13 @@ PROCEDURES: list[dict[str, object]] = [
             "episodes_without_season": "library rows whose season could not be determined",
             "guide_seasons": "complete season/episode distribution from the cached episode guide, when available",
             "guide_episode_count": "episodes in the cached guide, 0 when no guide is available",
+            "order": "selected non-inventory order",
+            "rows": "non-inventory episodes, newest or highest first; release rows include first_aired and in_library",
+            "total": "matching rows before paging",
+            "returned": "number of rows on this page",
+            "offset": "number of rows skipped",
+            "limit": "maximum rows on this page",
+            "undated_count": "guide entries without a release date, or library episodes without a date for recorded",
             "library": "name, path and resolution per recording",
             "planned": "start, channel and title per timer",
             "airing": "start, channel, title, rule and plan per broadcast",
@@ -1711,6 +1734,7 @@ def _series_parts_for_movie(
     known_series_keys: frozenset[str],
     indexed_metadata: Mapping[str, Mapping[str, object]],
 ) -> tuple[str, str, str]:
+    metadata_name = _indexed_series_name(movie, indexed_metadata)
     # A complete filename marker ("Wilder (S02_E01) - …") names the series
     # itself: the segment carrying Sxx_Exx is the series, even when the
     # sidecar still calls it "Wilder II" (season 2 of the same series).
@@ -1720,8 +1744,13 @@ def _series_parts_for_movie(
         season_number(movie.path.stem, patterns) is not None
         and episode_in_season_number(movie.path.stem, patterns) is not None
     ):
+        # A marker on the last segment of a compound series name must
+        # not drop its prefix when the sidecar confirms the entire name.
+        if metadata_name and " - " in metadata_name and series_key(movie.path.stem, patterns) == series_key(metadata_name, patterns):
+            parsed = _series_parts_for_name(movie.path.stem, metadata_name, patterns)
+            if parsed is not None:
+                return parsed
         return _series_parts(movie.path.stem, patterns, known_series_keys)
-    metadata_name = _indexed_series_name(movie, indexed_metadata)
     if metadata_name:
         parsed = _series_parts_for_name(movie.path.stem, metadata_name, patterns)
         if parsed is not None:
@@ -1831,6 +1860,34 @@ def _matches_genre(movie: MovieFile, kind: str | None, heads: Mapping[str, int] 
     return movie_genre(movie, heads) == needle
 
 
+def _matched_episode_pair(
+    guide: EpisodeGuide | Mapping[int, tuple[int, int]] | None,
+    season: int | None,
+    marker: int | None,
+    title: str,
+    number: int | None,
+) -> tuple[int, int] | None:
+    if season is not None and marker is not None:
+        return season, marker
+    by_running = guide.by_running if isinstance(guide, EpisodeGuide) else guide
+    pair = by_running.get(number) if by_running is not None and number is not None else None
+    if isinstance(guide, EpisodeGuide) and title:
+        # A conflicting title must not turn a broadcaster's production number
+        # into evidence that we hold a different release. Repeated titles need
+        # an independent season or number to disambiguate them.
+        for key in _title_lookup_keys(title):
+            candidates = guide.by_title.get(key)
+            if not candidates:
+                continue
+            if season is not None:
+                candidates = tuple(candidate for candidate in candidates if candidate[0] == season)
+            if len(candidates) == 1:
+                return candidates[0]
+            return pair if pair in candidates else None
+        pair = guide.lookup(title=title)
+    return pair if pair is not None and (season is None or pair[0] == season) else None
+
+
 def series_episodes(
     name: str,
     *,
@@ -1841,6 +1898,7 @@ def series_episodes(
     indexed_metadata: Mapping[str, Mapping[str, object]] | None = None,
     episode_guide: EpisodeGuide | Mapping[int, tuple[int, int]] | None = None,
     read_sidecars: bool = True,
+    order: str = "inventory",
     limit: int = 500,
     offset: int = 0,
     today: date | None = None,
@@ -1853,6 +1911,8 @@ def series_episodes(
     episodes exist" needs - asking the model to collect them from 500 rows is what
     produced the wrong lists.
     """
+    if order not in _EPISODE_ORDERS:
+        raise ValueError(f"Unknown episode order: {order}")
     wanted = series_key(name.strip(), patterns)
     if not wanted:
         return {"series": name, "reason": "kein Serienname angegeben"}
@@ -1928,19 +1988,40 @@ def series_episodes(
     # that answers "0 recordings" to that is wrong in the most expensive way.
     heads: list[str] = []
 
+    release_order = order in ("first_aired", "first_aired_owned")
+    guide_entries = {
+        (int(item["season"]), int(item["episode"])): item
+        for item in episode_guide.entries
+    } if order != "inventory" and isinstance(episode_guide, EpisodeGuide) else {}
+    guide_prefix = requested.casefold() if guide_entries else ""
+    paths: dict[tuple[int, int], str] = {}
+    recorded_times: dict[str, float] = {}
     held: dict[str, dict[str, object]] = {}
     for movie in library_movies:
-        series_id, label, episode = parts_of_movie(movie)
-        heads.append(label)
+        if release_order and not guide_entries:
+            break
+        series_id, label, raw_episode = parts_of_movie(movie)
+        if order == "inventory":
+            heads.append(label)
         if not head_matches(label):
-            continue
-        _key, _label, raw_episode = parts_of_movie(movie)
-        episode = episode or movie.path.stem
+            # A transcoded file may have no series folder or separator, and
+            # its TXT title may contain both names. Require an exact guide title.
+            stem = movie.path.stem
+            if not guide_prefix or not stem.casefold().startswith(guide_prefix):
+                continue
+            suffix = stem[len(requested):]
+            if not suffix or suffix[0] not in " :-":
+                continue
+            raw_episode = suffix.strip(" :-")
+            if not isinstance(episode_guide, EpisodeGuide) or episode_title_key(raw_episode) not in episode_guide.by_title:
+                continue
+            series_id = wanted
+        episode = raw_episode or movie.path.stem
         episode_number = _episode_number_for(movie, metadata_rows, read_sidecars=read_sidecars)
-        key = episode_identity_key(
+        key = "" if release_order else episode_identity_key(
             raw_episode, movie.path.stem, patterns, episode_number=episode_number
         )
-        entry = held.get(key)
+        entry = held.get(key) if order == "inventory" else None
         if entry is None:
             number = _series_production_number(
                 movie.path.stem,
@@ -1956,6 +2037,44 @@ def series_episodes(
                 movie.path
             )
             marker_episode = episode_in_season_number(movie.path.stem, patterns)
+            if order != "inventory":
+                season = int(season) if season is not None else None
+                marker_episode = int(marker_episode) if marker_episode is not None else None
+                pair = _matched_episode_pair(
+                    episode_guide, season, marker_episode, raw_episode, number
+                )
+                if release_order:
+                    if pair is not None:
+                        paths.setdefault(pair, str(movie.path))
+                    continue
+                if pair is not None:
+                    season, marker_episode = pair
+                    key = f"S{season}E{marker_episode}"
+                    running = guide_entries.get(pair, {}).get("running")
+                    if running is not None:
+                        number = int(running)
+                elif number is not None:
+                    key = f"#{number}"
+                if order == "number" and (number is None or key in held):
+                    continue
+                recorded_at = _library_recorded_at_for(movie, metadata_rows)
+                if order == "recorded":
+                    try:
+                        moment = datetime.fromisoformat(recorded_at).timestamp() if recorded_at else None
+                    except ValueError:
+                        moment = None
+                    if moment is None:
+                        held.setdefault(key, {})
+                        continue
+                    if key in recorded_times and recorded_times[key] >= moment:
+                        continue
+                    recorded_times[key] = moment
+                held[key] = {
+                    "episode": episode, "season": season, "episode_in_season": marker_episode,
+                    "number": number, "recorded_at": recorded_at, "in_library": True,
+                    "path": str(movie.path),
+                }
+                continue
             # A complete marker ("S03_E01", "Staffel 3, Folge 12") needs no
             # guide. Otherwise the episode title is the reliable guide key; the
             # running number ("Die Heiland (7)" -> S2E1 because season 1 has six
@@ -2010,6 +2129,49 @@ def series_episodes(
         else:
             entry["copies"] = int(entry["copies"]) + 1
 
+    day = today or date.today()
+    cap = max(1, min(limit, 500))
+    start = max(0, offset)
+    if order != "inventory":
+        undated_count = 0
+        rows: list[dict[str, object]] = []
+        if release_order:
+            for pair, item in guide_entries.items():
+                first_aired = item.get("first_aired")
+                if not isinstance(first_aired, str):
+                    undated_count += 1
+                    continue
+                try:
+                    released = date.fromisoformat(first_aired)
+                except ValueError:
+                    undated_count += 1
+                    continue
+                path = paths.get(pair)
+                if released > day or (order == "first_aired_owned" and path is None):
+                    continue
+                running = item.get("running")
+                row = {
+                    "episode": item.get("title"), "number": int(running) if running is not None else None,
+                    "season": pair[0] or None, "episode_in_season": pair[1] if pair[0] else None,
+                    "first_aired": released.isoformat(), "in_library": path is not None,
+                }
+                if path is not None:
+                    row["path"] = path
+                rows.append(row)
+            rows.sort(key=lambda row: (row["first_aired"], row["number"] or 0), reverse=True)
+        elif order == "recorded":
+            undated_count = len(held) - len(recorded_times)
+            rows = [held[key] for key in sorted(recorded_times, key=recorded_times.__getitem__, reverse=True)]
+        else:
+            rows = sorted(held.values(), key=lambda row: row["number"], reverse=True)
+        page = rows[start : start + cap]
+        return {
+            "series": matched_from or series_label(requested, patterns),
+            "key": wanted, "order": order, "total": len(rows), "returned": len(page),
+            "rows": page, "offset": start, "limit": cap, "undated_count": undated_count,
+            "guide_episode_count": len(guide_entries),
+        }
+
     planned: list[dict[str, object]] = []
     for timer in timer_rows:
         title = str(timer.get("title") or "")
@@ -2027,7 +2189,6 @@ def series_episodes(
         )
 
     airing: list[dict[str, object]] = []
-    day = today or date.today()
     # Series the library and the timers name. An EPG title without an episode
     # number is otherwise read as its first segment, which made every airing of
     # "In aller Freundschaft - Die jungen Ärzte" count as In aller Freundschaft.
@@ -2105,8 +2266,6 @@ def series_episodes(
             for season, episodes in sorted(guide_counts.items())
         ]
 
-    cap = max(1, min(limit, 500))
-    start = max(0, offset)
     library_page = library_rows[start : start + cap]
     planned_page = ordered(planned, "start")
     airing_page = ordered(airing, "start")
