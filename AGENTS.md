@@ -25,9 +25,17 @@ of "running the suite" after a change.
 - Changed shared logic (planner, reconcile, matching keys, config validation,
   auth)? Run the files that cover that logic. The full suite only when the blast
   radius is genuinely unclear, and then ask first.
-- Frontend change? `npx vue-tsc --noEmit` and one `npm run build`. Open the
-  affected page once for the visual proof; no second instance, no repeated
-  screenshots of the same state.
+- Frontend change? `npx vue-tsc --noEmit` and one `npm run build`, then the
+  browser check that fits its size:
+  - Small (a text, a label, a single column): open the affected page once for the
+    visual proof; no second instance, no repeated screenshots of the same state.
+  - Larger (layout, a new view, a shared component, shared styles, a user flow):
+    use the project skill `ux-testing-and-visual-verification`
+    (`.claude/skills/ux-testing-and-visual-verification/SKILL.md`), limited to
+    the affected pages and states. After a fix, repeat only the checks that
+    failed or that the fix touches.
+  - Where the skill allows wide tables to scroll sideways, this project does not:
+    table rows fit the page and nothing is cut off.
 - Never re-run a check whose output you already have; never run anything "for
   safety"; never reproduce a failure the user already reported - the report is
   the repro.
