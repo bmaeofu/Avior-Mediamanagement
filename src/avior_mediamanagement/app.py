@@ -4216,7 +4216,7 @@ class DecisionQuotaTimeout(Exception):
 
 
 _QUOTA_POLL_SECONDS = 10.0
-_QUOTA_WAIT_SECONDS = 300.0
+_QUOTA_WAIT_SECONDS = 120.0
 _QUOTA_WAITING = "Waiting for quota"  # Translated by the frontend.
 # Job state that shows the wait; both decision jobs run in their own thread.
 _quota_state: ContextVar[dict[str, object] | None] = ContextVar("quota_state", default=None)

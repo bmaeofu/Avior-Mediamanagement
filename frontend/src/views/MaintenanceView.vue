@@ -293,6 +293,11 @@ function stopRecommendationPoll(): void {
   lastRecommendationFound.value = -1;
 }
 
+function startRecommendationPoll(): void {
+  if (recommendationPoll.value !== null || !active) return;
+  recommendationPoll.value = setInterval(() => void pollRecommendations(), 2000);
+}
+
 async function pollRecommendations(): Promise<void> {
   try {
     const job = await getScrapeRecommendationJob();
@@ -303,6 +308,8 @@ async function pollRecommendations(): Promise<void> {
       if (job.error) actionError.value = tServer(job.error);
       return;
     }
+    // The job may have been running before this page was opened.
+    startRecommendationPoll();
     if (job.found !== lastRecommendationFound.value) {
       lastRecommendationFound.value = job.found;
       await loadDiscrepancies();
@@ -320,7 +327,7 @@ async function startRecommendations(): Promise<void> {
     recommendationJob.value = await startScrapeRecommendations();
     stopRecommendationPoll();
     lastRecommendationFound.value = recommendationJob.value.found;
-    recommendationPoll.value = setInterval(() => void pollRecommendations(), 2000);
+    startRecommendationPoll();
   } catch (err) {
     actionError.value = tServer(err instanceof Error ? err.message : String(err));
   }
