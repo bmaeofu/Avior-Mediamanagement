@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Sequence
 
-from .domain import TimerRecord
+from .domain import EpgEvent, TimerRecord
 from .library import normalize_title
 
 
@@ -84,6 +84,11 @@ class TimerRegistry:
                     event_key TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS confirmed_timer_adds (
+                    timer_guid TEXT PRIMARY KEY,
+                    timer_id TEXT NOT NULL,
+                    operation_id TEXT UNIQUE NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS timer_operations (
                     operation_id TEXT PRIMARY KEY,
@@ -442,7 +447,9 @@ class TimerRegistry:
                     reclaimed.append((key, "", timer.timer_id))
         return reclaimed
 
-    def prune_duplicate_owners(self, timers: Sequence[TimerRecord]) -> int:
+    def prune_duplicate_owners(
+        self, timers: Sequence[TimerRecord], events: Sequence[EpgEvent] = ()
+    ) -> int:
         """Repair only uncontested registry duplicates, never DVBMS timers."""
         if not timers:
             return 0
@@ -484,6 +491,15 @@ class TimerRegistry:
             live_slots = Counter(slot for _, slot, _ in snapshot)
             live_ids = Counter(timer.timer_id for timer in timers)
             live_guids = Counter(timer.guid for timer in timers)
+            # A matching journal payload alone does not establish a new key.
+            # Require the current EPG as an independent witness for a rekey.
+            epg: dict[str, EpgEvent | None] = {}
+            if events and any(len(group) > 1 for group in groups.values()):
+                for event in events:
+                    slot = f"{event.channel_id}|{event.event_id or ''}|{event.pdc or ''}"
+                    if slot in live_slots:
+                        epg[slot] = None if slot in epg else event
+            repaired = 0
             verified: dict[str, TimerRecord] = {}
             current: dict[str, TimerRecord] = {}
             owner_keys = set(aliases)
@@ -509,6 +525,34 @@ class TimerRegistry:
                 if any(row["event_key"] in pending_keys for row in group):
                     continue
                 keep = next((row for row in group if row["event_key"] == key), None)
+                event = epg.get(key)
+                if len(group) > 1 and event and (
+                    keep is None or live_slots[key] > 1
+                    or any(not row["event_key"].startswith(timer.channel_id + "|") for row in group)
+                ):
+                    if live_slots[key] > 1:
+                        # Two live copies cannot establish a winner by slot.
+                        # Only an exact current owner and two proven adds can.
+                        if live_slots[key] != 2 or keep is None:
+                            continue
+                        twin = next(t for t, slot, _ in snapshot if slot == key and t is not timer)
+                        if (
+                            not twin.guid or live_guids[twin.guid] != 1 or live_ids[twin.timer_id] != 1
+                            or twin.timer_id in groups or twin.guid in pending_guids or twin.timer_id in pending_ids
+                            or (twin.source or "").casefold() != "api" or timer_signature(twin) != signature
+                            or any(row["timer_guid"] == twin.guid for row in rows)
+                            or not all(connection.execute(
+                                "SELECT 1 FROM confirmed_timer_adds WHERE timer_id=? AND timer_guid=?",
+                                (item.timer_id, item.guid),
+                            ).fetchone() for item in (timer, twin))
+                        ):
+                            continue
+                    if _restore_epg_owner(
+                        connection, group, timer, key, signature, event, live_slots,
+                        rows, aliases, pending_keys,
+                    ):
+                        repaired += len(group) - 1
+                    continue
                 # A lone row may retain a retired key after an EPG edit.
                 # Only the exact stored signature can establish that side.
                 if keep is None and len(group) == 1 and group[0]["timer_signature"] == signature:
@@ -598,7 +642,7 @@ class TimerRegistry:
             if retired:
                 connection.executemany("DELETE FROM managed_timers WHERE event_key=?", retired)
                 connection.executemany("DELETE FROM timer_payloads WHERE event_key=?", retired)
-        return len(retired)
+        return len(retired) + repaired
 
     def load_operation_payloads(self) -> dict[str, dict[str, object]]:
         """Newest committed add/edit payload per event key.
@@ -719,11 +763,23 @@ class TimerRegistry:
                 ),
             )
 
-    def commit_operation(self, operation_id: str, timer: TimerRecord | None) -> None:
+    def confirmed_adds(self, candidates: Sequence[TimerRecord]) -> set[tuple[str, str]]:
+        """Look up only potential twins, not every timer ever created."""
+        with self._connect() as connection:
+            return {
+                (timer.timer_id, timer.guid) for timer in candidates if timer.guid and connection.execute(
+                    "SELECT 1 FROM confirmed_timer_adds WHERE timer_id=? AND timer_guid=?",
+                    (timer.timer_id, timer.guid),
+                ).fetchone()
+            }
+
+    def commit_operation(
+        self, operation_id: str, timer: TimerRecord | None, *, confirmed_add: bool = False
+    ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._connect() as connection:
             operation = connection.execute(
-                "SELECT event_key, movie_key, action, payload_json FROM timer_operations WHERE operation_id = ?",
+                "SELECT event_key, movie_key, action, payload_json, status FROM timer_operations WHERE operation_id = ?",
                 (operation_id,),
             ).fetchone()
             if operation is None:
@@ -748,6 +804,11 @@ class TimerRegistry:
                     aliases.append(replaced_key)
                 aliases = tuple(dict.fromkeys(aliases))
                 signature = timer_signature(timer)
+                if confirmed_add and operation["action"] == "add" and operation["status"] == "pending" and timer.guid:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO confirmed_timer_adds(timer_guid, timer_id, operation_id) VALUES (?, ?, ?)",
+                        (timer.guid, timer.timer_id, operation_id),
+                    )
                 connection.execute(
                     "INSERT INTO timer_payloads(event_key, payload_json, updated_at) "
                     "VALUES (?, ?, ?) "
@@ -822,6 +883,80 @@ def _verified_duplicate_group(
                 return False
         except (TypeError, ValueError):
             return False
+    return True
+
+
+def _restore_epg_owner(
+    connection: sqlite3.Connection, group: list[sqlite3.Row], timer: TimerRecord, key: str,
+    signature: str, event: EpgEvent, live_slots: Counter, rows: list[sqlite3.Row],
+    aliases: dict[str, list[str]], pending: set[str],
+) -> bool:
+    """Replace stale confirmations only when every displaced broadcast is accounted for."""
+    if (timer.source or "").casefold() != "api" or not _payload_matches_airing(connection, key, timer):
+        return False
+    old = {row["event_key"] for row in group} - {key}
+    if any(slot in live_slots for slot in old) or any(
+        row["timer_id"] != timer.timer_id and (
+            row["event_key"] == key or row["timer_guid"] == timer.guid or row["timer_signature"] == signature
+        ) for row in rows
+    ):
+        return False
+    movie = group[0]["movie_key"]
+    if any(
+        row["status"] != "active" or row["movie_key"] != movie or row["timer_guid"] != timer.guid
+        or row["timer_signature"] != signature or not pending.isdisjoint(aliases[row["event_key"]])
+        for row in group
+    ):
+        return False
+    try:
+        separate = _separate_airings(connection, old | {key}, key, timer)
+        if not old <= separate:
+            return False
+        for slot in old | {key}:
+            saved = connection.execute(
+                "SELECT payload_json FROM timer_payloads WHERE event_key=?", (slot,)
+            ).fetchone()
+            payload = json.loads(saved["payload_json"])
+            if (
+                payload["movie_key"] != movie or normalize_title(payload["title"]) != normalize_title(timer.title)
+                or f"{payload['channel_id']}|{payload.get('event_id') or ''}|{payload.get('pdc') or ''}" != slot
+            ):
+                return False
+            if slot == key:
+                current = payload
+        if (
+            datetime.fromisoformat(current["start"]) != event.start
+            or datetime.fromisoformat(current["stop"]) != event.stop
+            or normalize_title(event.title) != normalize_title(timer.title)
+            or (current.get("subtitle") or "").strip() != event.subtitle.strip()
+        ):
+            return False
+        history = aliases.get(key, current.get("event_aliases", []))
+        if not isinstance(history, list) or not all(isinstance(alias, str) for alias in history):
+            return False
+        if not pending.isdisjoint(history):
+            return False
+        separate = _separate_airings(connection, set(history) | {key}, key, timer)
+        history = [alias for alias in history if alias and alias != key and alias not in separate]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+    if any(alias in live_slots for alias in history):
+        return False
+    current["event_aliases"] = history
+    current.pop("replace_event_key", None)
+    now = datetime.now(timezone.utc).isoformat()
+    connection.execute(
+        "UPDATE timer_payloads SET payload_json=?, updated_at=? WHERE event_key=?",
+        (json.dumps(current), now, key),
+    )
+    connection.execute(
+        "INSERT INTO managed_timers(event_key,movie_key,timer_signature,timer_guid,timer_id,event_aliases,status,updated_at) "
+        "VALUES (?,?,?,?,?,?,'active',?) ON CONFLICT(event_key) DO UPDATE SET "
+        "event_aliases=excluded.event_aliases, updated_at=excluded.updated_at",
+        (key, movie, signature, timer.guid, timer.timer_id, json.dumps(history), now),
+    )
+    connection.executemany("DELETE FROM managed_timers WHERE event_key=?", [(slot,) for slot in old])
+    connection.executemany("DELETE FROM timer_payloads WHERE event_key=?", [(slot,) for slot in old])
     return True
 
 

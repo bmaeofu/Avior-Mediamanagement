@@ -337,6 +337,8 @@ from .reconcile import (
     commit_intents,
     delete_finished_timers,
     reconcile_timers,
+    remove_verified_duplicates,
+    verified_duplicates,
 )
 from .timer_conflicts import format_timer_conflicts
 from .applog import ApplicationLog
@@ -1646,7 +1648,7 @@ class TimerApplication:
             if commit:
                 # Both repairs write to the registry. A preview must show the
                 # outstanding disputes, not resolve them behind the user's back.
-                pruned = self.registry.prune_duplicate_owners(timers)
+                pruned = self.registry.prune_duplicate_owners(timers, epg_events)
                 if pruned:
                     logging.getLogger(__name__).info(
                         "dropped %d registry rows that duplicated another timer", pruned
@@ -7729,36 +7731,21 @@ def create_app(
 
     @app.post("/api/timers/delete-duplicates")
     async def delete_duplicates():
-        """Remove managed timers that repeat an airing another managed timer covers.
-
-        DVBMS then stores two timers with the same channel, title and times. The
-        registry can only claim one, so the other blocks its slot without ever
-        being editable. One of them is redundant by definition.
-        """
-        try:
-            timers = await service.cached_timers()
-        except DvbmsError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
-        managed_ids = service.registry.managed_timer_ids_for(timers)
-        groups: dict[str, list] = {}
-        for timer in timers:
-            if timer.timer_id not in managed_ids or timer.recording:
-                continue
-            groups.setdefault(timer_signature(timer), []).append(timer)
-        deleted = 0
-        failed: list[str] = []
-        for entries in groups.values():
-            if len(entries) < 2:
-                continue
-            for timer in entries[1:]:
-                try:
-                    await service.client.delete_timer(timer.timer_id)
-                except Exception as exc:  # noqa: BLE001 - report, keep going
-                    failed.append(f"{timer.title}: {exc}")
-                    continue
-                deleted += 1
-        service.forget_timers()
-        return {"deleted": deleted, "failed": failed[:10]}
+        """Apply the same provenance and recording guards as automatic cleanup."""
+        async with service._lock:
+            try:
+                timers = await service.client.get_timers()
+                freeze = service.config.timer.freeze_window_minutes
+                stops = service.airing_stops()
+                candidates = verified_duplicates(timers, service.registry, freeze, stops)
+                deleted, failed = await remove_verified_duplicates(
+                    service.client, service.registry, candidates, freeze, stops,
+                )
+            except DvbmsError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            finally:
+                service.forget_timers()
+        return {"deleted": deleted, "failed": [{"timer_id": tid, "error": "Löschung nicht bestätigt"} for tid in failed[:10]]}
 
     @app.post("/api/timers/delete-external")
     async def delete_external(request: DeleteExternalRequest):

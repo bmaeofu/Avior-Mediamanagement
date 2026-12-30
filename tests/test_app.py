@@ -3399,6 +3399,25 @@ def test_preview_preserves_timer_owners_and_explains_claims_in_status_and_histor
         assert detail in message
 
 
+def test_duplicate_button_never_deletes_an_unproven_api_timer(tmp_path):
+    from fastapi.testclient import TestClient
+
+    app, _ = _movie_db_app(tmp_path, require_auth=False)
+    service = app.state.timer_service
+    event = service.client.event
+    timer = TimerRecord("414848", "{first}", event.channel_id, event.event_id, event.pdc,
+                        event.start, event.stop, "ZDFzeit", "API", False)
+    twin = replace(timer, timer_id="414849", guid="{second}")
+    service.client.timers = [twin, timer]
+    key = "channel-1|event-1|pdc-1"
+    service.registry.record_pending(TimerOperation("add", key, "zdfzeit", "add", "{}"))
+    service.registry.commit_operation("add", timer)
+    with TestClient(app) as web:
+        response = web.post("/api/timers/delete-duplicates")
+        assert response.status_code == 200 and response.json()["deleted"] == 0
+        assert service.client.timers == [twin, timer]
+
+
 def test_real_timer_twins_are_reported_once_with_both_ids(tmp_path):
     from avior_mediamanagement.timer_conflicts import format_timer_conflicts
     from avior_mediamanagement.registry import TimerRegistry

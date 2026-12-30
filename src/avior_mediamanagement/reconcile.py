@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Mapping, Sequence
@@ -379,29 +380,16 @@ async def reconcile_timers(
         if deleted:
             cache.invalidate()
 
-    # A double add leaves two timers for one broadcast. The registry learned
-    # about one of them, so the obsolete pass cannot see the copy - it is deleted
-    # here, and only while the managed twin stays.
-    # A timer repurposed in this batch is no longer a witness for its old twin.
-    duplicates = _duplicate_api_timers(live_timers, registry, projected_removed)
-    duplicates = [
-        duplicate
-        for duplicate in duplicates
-        if not _slot_is_frozen(duplicate, freeze_window_minutes)
-        # The twin's stored airing is the witness the timer list is not.
-        and not _may_still_record(
-            duplicate,
-            _stored_airing_stop(_slot_key_for(duplicate), payloads),
-            freeze_window_minutes,
-        )
-    ]
+    duplicates = verified_duplicates(
+        live_timers, registry, freeze_window_minutes, protected_until, projected_removed
+    )
     if duplicates and dry_run:
         report.deleted += len(duplicates)
     elif duplicates:
-        removed = await _delete_unowned_timers(client, duplicates)
-        report.deleted += removed
-        if removed:
-            cache.invalidate()
+        deleted, _failed = await remove_verified_duplicates(
+            client, registry, duplicates, freeze_window_minutes, protected_until,
+        )
+        report.deleted += deleted
 
     mark("cleanup", clock)
     return report
@@ -528,7 +516,15 @@ def _verify_pending_adds(
                 operation.operation_id, "added timer not present in refreshed timer list"
             )
             continue
-        registry.commit_operation(operation.operation_id, current)
+        registry.commit_operation(
+            operation.operation_id, current,
+            confirmed_add=(
+                (current.source or "").casefold() == "api"
+                and _slot_key_for(current) == operation.event_key
+                and _matches_window(current, payload)
+                and normalize_title(current.title) == normalize_title(str(payload["title"]))
+            ),
+        )
         confirmed[operation.event_key] = current
     return confirmed
 
@@ -1210,55 +1206,89 @@ def _event_payload(event: EpgEvent, movie_key: str, reason: str = "") -> dict[st
     }
 
 
-def _timer_identity(timer: TimerRecord) -> tuple[str, ...]:
-    """What makes two DVBMS timers the same broadcast."""
-    if timer.event_id or timer.pdc:
-        return (timer.channel_id, timer.event_id or "", timer.pdc or "")
-    return (timer.channel_id, normalize_title(timer.title), timer.start.isoformat())
-
-
-def _duplicate_api_timers(
-    live: Sequence[TimerRecord], registry: TimerRegistry, projected_removed: set[str]
-) -> list[TimerRecord]:
-    """Timers that record a broadcast the registry already tracks with a timer.
-
-    A timer the service added but never recorded - because DVBMS answered late
-    while it had executed the add - stays in the list beside the one the next
-    attempt stored. Only API-created timers are candidates: a manually made timer
-    is the operator's, and it is left alone.
-    """
+def verified_duplicates(
+    live: Sequence[TimerRecord], registry: TimerRegistry, freeze_window_minutes: int,
+    protected_until: Mapping[str, datetime] | None = None,
+    projected_removed: set[str] | None = None,
+) -> dict[str, tuple[TimerRecord, TimerRecord]]:
+    """Only a pair of separately confirmed creations with a unique surviving owner."""
+    groups: dict[str, list[TimerRecord]] = {}
+    for timer in live:
+        if timer.event_id or timer.pdc:
+            groups.setdefault(_slot_key_for(timer), []).append(timer)
+    pairs = {key: items for key, items in groups.items() if len(items) == 2}
+    if not pairs:
+        return {}
+    proof = registry.confirmed_adds([timer for pair in pairs.values() for timer in pair])
+    if not proof:
+        return {}
     owners = registry.load_managed_timers()
-    if not owners:
-        return []
     index = TimerOwnerIndex(live)
-    managed_ids, disputed = index.claims(owners)
+    managed, disputed = index.claims(owners)
     protected = {
         timer.timer_id for owner in owners if owner.event_key in disputed
         for hits in index._tiers(owner) for timer in hits
     }
-    managed_identities = {
-        _timer_identity(timer) for timer in live
-        if timer.timer_id in managed_ids and timer.timer_id not in projected_removed
-    }
-    return [
-        timer
-        for timer in live
-        if timer.timer_id not in managed_ids
-        and timer.timer_id not in protected
-        and (timer.source or "").casefold() == "api"
-        and _timer_identity(timer) in managed_identities
-    ]
-
-
-async def _delete_unowned_timers(client, timers: Sequence[TimerRecord]) -> int:
-    """Delete timers the registry never stored, verified against a fresh list."""
-    if not timers:
-        return 0
-    for timer in timers:
-        try:
-            await client.delete_timer(timer.timer_id)
-        except Exception:  # noqa: BLE001 - the refreshed list decides
+    pending = set()
+    for operation in registry.load_pending_operations():
+        pending.add(operation.event_key)
+        payload = json.loads(operation.payload_json)
+        if payload.get("replace_event_key"):
+            pending.add(payload["replace_event_key"])
+    guids = Counter(timer.guid for timer in live)
+    payloads = registry.load_operation_payloads()
+    result = {}
+    for key, pair in pairs.items():
+        if key in pending or timer_signature(pair[0]) != timer_signature(pair[1]):
             continue
+        if any(
+            not t.guid or guids[t.guid] != 1 or index.by_id(t.timer_id) is None
+            or (t.timer_id, t.guid) not in proof or t.timer_id in protected
+            or (t.source or "").casefold() != "api" or t.stop <= t.start
+            or _slot_is_frozen(t, freeze_window_minutes)
+            or _may_still_record(
+                t, _stored_airing_stop(key, payloads), freeze_window_minutes,
+                airing_stop=(protected_until or {}).get(key),
+            )
+            for t in pair
+        ):
+            continue
+        keeper, duplicate = pair if pair[0].timer_id in managed else reversed(pair)
+        owner = managed.get(keeper.timer_id)
+        if (
+            owner is None or owner.status != "active" or owner.event_key != key
+            or owner.timer_id != keeper.timer_id or owner.timer_guid != keeper.guid
+            or duplicate.timer_id in managed or (projected_removed and keeper.timer_id in projected_removed)
+        ):
+            continue
+        result[duplicate.timer_id] = (keeper, duplicate)
+    return result
+
+
+async def remove_verified_duplicates(
+    client, registry: TimerRegistry, proposed: dict[str, tuple[TimerRecord, TimerRecord]],
+    freeze_window_minutes: int, protected_until: Mapping[str, datetime] | None = None,
+) -> tuple[int, list[str]]:
+    """Revalidate both IDs and GUIDs before deleting; verify the keeper afterwards."""
+    if not proposed:
+        return 0, []
+    fresh = verified_duplicates(await client.get_timers(), registry, freeze_window_minutes, protected_until)
+    attempted = {}
+    for timer_id, pair in proposed.items():
+        if fresh.get(timer_id) != pair:
+            continue
+        attempted[timer_id] = pair
+        try:
+            await client.delete_timer(timer_id)
+        except DvbmsError:
+            pass  # A timed-out request may still have succeeded.
+    if not attempted:
+        return 0, []
     refreshed = await client.get_timers()
-    present = {timer.timer_id for timer in refreshed}
-    return sum(1 for timer in timers if timer.timer_id not in present)
+    final = TimerOwnerIndex(refreshed)
+    present = {t.timer_id for t in refreshed}
+    failed = [
+        timer_id for timer_id, (keeper, _) in attempted.items()
+        if timer_id in present or final.by_id(keeper.timer_id) != keeper
+    ]
+    return len(attempted) - len(failed), failed

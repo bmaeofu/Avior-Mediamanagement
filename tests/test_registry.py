@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from avior_mediamanagement.domain import TimerRecord
+from avior_mediamanagement.domain import EpgEvent, TimerRecord
 from avior_mediamanagement.registry import TimerOperation, TimerRegistry, timer_signature
 
 
@@ -657,6 +657,73 @@ def test_unproven_alias_is_not_removed(tmp_path, problem):
     before = registry.load_managed_timers(), registry.load_operation_payloads()
     assert registry.prune_duplicate_owners(live) == 0
     assert (registry.load_managed_timers(), registry.load_operation_payloads()) == before
+
+
+@pytest.mark.parametrize("existing", [True, False])
+@pytest.mark.parametrize("problem", [None, "different_episode", "duplicate_epg", "missing_order", "live_old", "pending"])
+def test_epg_and_saved_order_repair_only_verified_airings(tmp_path, existing, problem):
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    live = replace(timer(), source="API")
+    event = EpgEvent(live.channel_id, "epg", live.event_id, live.pdc,
+                     live.start + timedelta(minutes=2), live.stop - timedelta(minutes=2),
+                     live.title, "Current episode", "", None, ())
+    current = dict(movie_key="allesgelogen", channel_id=live.channel_id, event_id=live.event_id,
+                   pdc=live.pdc, title=live.title, subtitle=event.subtitle,
+                   start=event.start.isoformat(), stop=event.stop.isoformat())
+    old_keys = ["other|a|p"] if existing else ["channel-1|a|p", "channel-1|b|q"]
+    for i, key in enumerate(old_keys):
+        channel, eid, pdc = key.split("|")
+        payload = dict(current, channel_id=channel, event_id=eid, pdc=pdc, subtitle="Other episode",
+                       start=(event.start - timedelta(days=i+1)).isoformat(),
+                       stop=(event.stop - timedelta(days=i+1)).isoformat())
+        registry.record_pending(TimerOperation(key, key, "allesgelogen", "edit", json.dumps(payload)))
+        registry.commit_operation(key, live)
+    if existing:
+        _add_owner(registry, _CURRENT, live, old_keys)
+    if problem == "different_episode":
+        current["subtitle"] = "Different episode"
+    with registry._connect() as db:
+        db.execute("DELETE FROM timer_payloads WHERE event_key=?", (_CURRENT,))
+        if problem != "missing_order":
+            db.execute("INSERT INTO timer_payloads VALUES (?, ?, ?)", (_CURRENT, json.dumps(current), "now"))
+    if problem == "pending":
+        registry.record_pending(TimerOperation("pending", _CURRENT, "allesgelogen", "edit", "{}"))
+    timers = [live]
+    if problem == "live_old":
+        timers.append(replace(live, timer_id="88", guid="other", channel_id=old_keys[0].split("|")[0],
+                              event_id="a", pdc="p"))
+    before = registry.load_managed_timers()
+    events = [event, event] if problem == "duplicate_epg" else [event]
+    count = registry.prune_duplicate_owners(timers, events)
+    if problem:
+        assert count == 0 and registry.load_managed_timers() == before
+    else:
+        assert count == 1
+        owner, = registry.load_managed_timers()
+        assert owner.event_key == _CURRENT and owner.timer_guid == live.guid and not owner.event_aliases
+        assert registry.load_operation_payloads()[_CURRENT]["subtitle"] == event.subtitle
+        assert registry.prune_duplicate_owners(timers, events) == 0
+
+
+@pytest.mark.parametrize("both_confirmed", [True, False])
+def test_epg_repair_with_live_twin_requires_separate_creation_proof(tmp_path, both_confirmed):
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    first = replace(timer(), source="API")
+    second = replace(first, timer_id="42", guid="{second}")
+    event = EpgEvent(first.channel_id, "epg", first.event_id, first.pdc, first.start, first.stop,
+                     first.title, "Current", "", None, ())
+    payload = dict(movie_key="allesgelogen", title=first.title, subtitle=event.subtitle,
+                   channel_id=first.channel_id, event_id=first.event_id, pdc=first.pdc,
+                   start=first.start.isoformat(), stop=first.stop.isoformat())
+    for item in (second, first):
+        registry.record_pending(TimerOperation(item.timer_id, _CURRENT, "allesgelogen", "add", json.dumps(payload)))
+        registry.commit_operation(item.timer_id, item, confirmed_add=both_confirmed or item == first)
+    payload.update(event_id="old", pdc="old-pdc", start=(first.start - timedelta(days=1)).isoformat(),
+                   stop=(first.stop - timedelta(days=1)).isoformat())
+    registry.record_pending(TimerOperation("bad", _OLD, "allesgelogen", "edit", json.dumps(payload)))
+    registry.commit_operation("bad", first)
+    assert registry.prune_duplicate_owners([second, first], [event]) == int(both_confirmed)
+    assert {row.timer_id for row in registry.load_managed_timers()} == {"41"}
 
 
 def test_duplicate_owners_keep_missing_reason_and_epg_details(tmp_path):

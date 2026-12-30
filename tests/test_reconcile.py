@@ -1102,8 +1102,21 @@ def test_finished_timers_are_deleted_before_the_next_plan(tmp_path) -> None:
     assert client.timers[0].start == later.start
     assert len(registry.load_managed_timers()) == 1
 
-def test_a_second_api_timer_for_one_broadcast_is_removed(tmp_path) -> None:
-    """A double add leaves a timer the registry never stored - it goes."""
+@pytest.mark.parametrize("delivered", [True, False])
+def test_creation_evidence_requires_a_successful_add_and_survives_restart(tmp_path, delivered):
+    class Adding(StatefulDvbms):
+        async def add_timer(self, airing, opts):
+            self.timers.append(timer(airing, "41", "API"))
+            if not delivered:
+                raise DvbmsError("no response")
+
+    path = tmp_path / "registry.sqlite"
+    desired = DesiredTimerSet((add_intent(event()),), ())
+    asyncio.run(reconcile_timers(Adding(), TimerRegistry(path), desired, options()))
+    assert TimerRegistry(path).confirmed_adds([timer(event())]) == ({("41", "{guid-41}")} if delivered else set())
+
+
+def test_an_api_source_alone_never_proves_the_second_timer_is_ours(tmp_path) -> None:
     registry = TimerRegistry(tmp_path / "timer-state.sqlite")
     event_value = replace(
         event(),
@@ -1124,9 +1137,49 @@ def test_a_second_api_timer_for_one_broadcast_is_removed(tmp_path) -> None:
 
     result = asyncio.run(reconcile_timers(client, registry, desired, options()))
 
-    assert [current.timer_id for current in client.timers] != ["999"]
-    assert len(client.timers) == 1
-    assert result.deleted == 1
+    assert len(client.timers) == 2 and not client.deleted_ids
+    assert result.deleted == 0
+
+
+@pytest.mark.parametrize("problem", [None, "manual", "recording", "changed_guid", "other_window",
+                                     "pending", "lost_keeper", "frozen", "no_keeper_proof"])
+def test_duplicate_cleanup_requires_two_confirmed_adds_and_a_stable_keeper(tmp_path, problem):
+    start = datetime.now().replace(second=0, microsecond=0) + timedelta(
+        minutes=10 if problem == "frozen" else 1440)
+    airing = replace(event(), start=start, stop=start + timedelta(minutes=45))
+    registry = TimerRegistry(tmp_path / "timer-state.sqlite")
+    original = replace(timer(airing, "41", "API"), start=start - timedelta(minutes=2),
+                       stop=airing.stop + timedelta(minutes=2))
+    twin = replace(original, timer_id="42", guid="{other}")
+    intent = replace(add_intent(airing), action="keep", timer_id="41")
+    for record in (twin, original):
+        registry.record_pending(TimerOperation(record.timer_id, intent.event_key, intent.movie_key, "add", "{}"))
+        registry.commit_operation(record.timer_id, record, confirmed_add=(
+            record is twin or problem != "no_keeper_proof"
+        ))
+    if problem == "manual":
+        twin = replace(twin, source="Manual")
+    elif problem == "recording":
+        original = replace(original, recording=True)
+    elif problem == "changed_guid":
+        twin = replace(twin, guid="{changed}")
+    elif problem == "other_window":
+        twin = replace(twin, stop=twin.stop + timedelta(minutes=30))
+    elif problem == "pending":
+        registry.record_pending(TimerOperation("pending", intent.event_key, intent.movie_key, "edit", "{}"))
+
+    class Refresh(StatefulDvbms):
+        async def get_timers(self):
+            if problem == "lost_keeper" and self.get_calls:
+                self.timers = [twin]
+            return await super().get_timers()
+
+    client = Refresh([twin, original])
+    desired = DesiredTimerSet((intent,), ())
+    result = asyncio.run(reconcile_timers(client, registry, desired, options(), dry_run=problem=="pending"))
+    assert client.deleted_ids == ([] if problem else ["42"])
+    assert result.deleted == (0 if problem else 1)
+    assert registry.load_managed_timers()[0].timer_id == "41"
 
 
 def test_a_manual_timer_for_the_same_broadcast_is_left_alone(tmp_path) -> None:
