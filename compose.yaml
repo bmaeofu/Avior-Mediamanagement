@@ -153,6 +153,10 @@ services:
       DISABLE_SECURITY_PLUGIN: "true"
       # Avoids the vm.max_map_count bootstrap check; no host sysctl change.
       node.store.allow_mmap: "false"
+      # shfs reports share-wide usage, not the cache pool's utilization.
+      cluster.routing.allocation.disk.watermark.low: "50gb"
+      cluster.routing.allocation.disk.watermark.high: "30gb"
+      cluster.routing.allocation.disk.watermark.flood_stage: "15gb"
     ulimits:
       memlock:
         soft: -1

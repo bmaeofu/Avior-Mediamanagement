@@ -36,6 +36,8 @@ Compose mounts the user share `/mnt/user/media` at `/media` with a read-only bas
 
 The stack also provides MediathekViewWeb on host port `10020`; set `MEDIATHEKVIEWWEB_PORT` to change it. The external HTTPS reverse proxy should target `http://<unraid-host>:10020` for both `/` and `/api/...` - the app emits absolute asset and API paths, so it is not mounted under an Avior path. Its data live under `/mnt/user/appdata/avior_mediamanagement/mediathekviewweb/` (`app-data`, `opensearch`, `valkey`). OpenSearch runs with mmap disabled and Valkey without background saves, so no host kernel settings are needed; the index is rebuilt from the filmliste after a restart. The service runs with the same `PUID`/`PGID` as the other app containers; OpenSearch keeps its image user and joins the `users` group. Small build patches keep the UI reachable while OpenSearch is connecting, provide a UUID fallback on plain HTTP, and suppress the upstream ad-cookie prompt.
 
+OpenSearch uses free-space thresholds instead of disk usage percentages: `50gb` (low), `30gb` (high) and `15gb` (flood stage). These apply to the filesystem reported by the `/mnt/user` mount. Monitor the cache pool separately because `shfs` can report more free space than the pool has.
+
 ## Accounts and roles
 
 The service defines three roles. The server enforces permissions on every endpoint, and the GUI omits tabs the active role cannot open.
