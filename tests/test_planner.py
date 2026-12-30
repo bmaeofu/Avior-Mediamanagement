@@ -491,6 +491,29 @@ def test_existing_open_timer_counts_against_movie_cap() -> None:
     assert len(adds) == 1
     assert adds[0].event is not None and adds[0].event.start.date() != first.start.date()
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_neighbouring_episodes_reserve_their_exact_timers_before_title_matching(reverse):
+    events = [
+        replace(epg_event(21), event_id=str(i), pdc=str(100 + i),
+                start=datetime(2026, 10, 21, 14, i * 20),
+                stop=datetime(2026, 10, 21, 14, i * 20 + 19))
+        for i in range(3)
+    ]
+    timers = [
+        TimerRecord(str(i), f"guid-{i}", e.channel_id, e.event_id, e.pdc,
+                    e.start, e.stop, e.title, "API", False)
+        for i, e in enumerate(events)
+    ]
+    plan = plan_movie_timers(
+        [decision(e) for e in events[:: -1 if reverse else 1]], library(),
+        timers=timers, channels=(), policy=policy(3), quality=quality(), now=NOW,
+        managed_timer_ids={t.timer_id for t in timers},
+    )
+    assert {i.event.event_id: i.timer_id for i in plan.intents if i.action == "keep"} == {
+        "0": "0", "1": "1", "2": "2",
+    }
+
+
 def test_changed_epg_ids_and_start_keep_matching_timer_for_edit() -> None:
     old = epg_event(21)
     moved = replace(old, event_id="updated-event", pdc="updated-pdc", start=datetime(2026, 10, 21, 20, 45), stop=datetime(2026, 10, 21, 22, 15))
@@ -925,6 +948,17 @@ def test_a_running_airing_keeps_the_timer_of_an_earlier_cycle() -> None:
         "timer already planned; the broadcast is on air",
     )
     assert not [candidate for candidate in desired.intents if candidate.action == "add"]
+
+
+def test_on_air_episode_cannot_take_the_next_episodes_timer():
+    running = replace(epg_event(20), start=datetime(2026, 10, 20, 11, 30), stop=datetime(2026, 10, 20, 13))
+    following = replace(running, event_id="next", pdc="next", start=running.stop,
+                        stop=datetime(2026, 10, 20, 14))
+    upcoming = TimerRecord("41", "guid", following.channel_id, "next", "next", following.start,
+                           following.stop, following.title, "API", False)
+    plan = plan_movie_timers([decision(running), decision(following)], library(), (upcoming,),
+                             (), policy(2), quality(), NOW, managed_timer_ids={"41"})
+    assert [(i.action, i.timer_id) for i in plan.intents] == [("skip", None), ("keep", "41")]
 
 
 def test_a_running_airing_without_a_timer_is_reported_not_planned() -> None:

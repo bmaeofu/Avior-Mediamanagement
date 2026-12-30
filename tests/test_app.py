@@ -3357,6 +3357,93 @@ def _owned(event: EpgEvent, movie_key: str, *, timer_guid: str | None, timer_id:
     )
 
 
+def test_preview_preserves_timer_owners_and_explains_claims_in_status_and_history(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    dvbms = FakeDvbms()
+    service = create_app(
+        config_path, tmp_path / "state", client=dvbms, library_scanner=empty_library,
+        start_scheduler=False,
+    ).state.timer_service
+    event = dvbms.event
+    timer = TimerRecord(
+        "412195", "{live}", event.channel_id, event.event_id, event.pdc,
+        event.start, event.stop, event.title, None, False,
+    )
+    orphan = replace(timer, timer_id="55", guid="{other}", event_id="other", title="Andere Sendung")
+    dvbms.timers = [timer, orphan]
+    for key, saved in (
+        ("channel-1|old|old-pdc", timer),
+        ("channel-1|event-1|pdc-1", timer),
+        ("channel-1|other|pdc-1", replace(orphan, timer_id="42", guid="{old}")),
+    ):
+        service.registry.record_pending(TimerOperation(
+            key, key, saved.title, "add", json.dumps({"movie_key": saved.title}),
+        ))
+        service.registry.commit_operation(key, saved)
+    before = service.registry.load_managed_timers()
+
+    status = asyncio.run(service.reconcile_once(commit=False))
+
+    assert status["status"] == "ok", status
+    assert service.registry.load_managed_timers() == before
+    assert status["timers_reclaimed"] == 0
+    messages = status["reconciliation_conflicts"]
+    run = service.run_history.get(service.run_history.recent(1)[0].run_id)
+    assert list(run.conflicts) == messages
+    message, = messages
+    for detail in (
+        event.title, dvbms.channel.name, event.start.strftime("%d.%m.%Y %H:%M"),
+        "412195", "Mehrere Einträge", "old-pdc", "pdc-1",
+    ):
+        assert detail in message
+
+
+def test_timer_conflicts_distinguish_candidates_planned_airings_and_reclaim(tmp_path: Path) -> None:
+    from avior_mediamanagement.timer_conflicts import format_timer_conflicts
+    from avior_mediamanagement.registry import TimerRegistry
+
+    dvbms = FakeDvbms()
+    event = dvbms.event
+    key = "channel-1|event-1|pdc-1"
+    other = "channel-1|old|old-pdc"
+    timer = TimerRecord(
+        "51", "{live}", event.channel_id, event.event_id, event.pdc,
+        event.start, event.stop, "Live-Titel", None, False,
+    )
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    payload = json.dumps({
+        "title": "Alter Titel", "channel_id": event.channel_id, "start": "2026-03-02T18:45:00",
+    })
+    for k in (key, other):
+        registry.record_pending(TimerOperation(k, k, "movie", "add", payload))
+        registry.commit_operation(k, replace(timer, timer_id="0", guid=None, title="Alter Titel"))
+    raw = [
+        f"ambiguous timer ownership for {key}",
+        f"multiple planned airings for timer 51: {key}",
+        f"timer 51 matches several registry rows: {key}, {other}",
+        f"{other}: 2 unclaimed live timers match",
+        f"{key}: duplicate live timer beside the assigned one",
+        f"{key}: 2 unclaimed timers answer to our payload",
+        f"timer add was not confirmed for {key}",
+        f"could not safely update timer for {key}",
+        "other conflict",
+    ]
+    messages = format_timer_conflicts(
+        raw, registry, [timer, replace(timer, timer_id="52", guid="{second}")],
+        [event], {event.channel_id: dvbms.channel.name},
+    )
+    candidates, planned, claims, orphan, duplicate, payload_match, added, edited, unknown = messages
+    assert "Mehrere DVBMS-Timer" in candidates and "51" in candidates and "52" in candidates
+    assert "geplante Ausstrahlungen" in planned and event.title in planned and "51" in planned
+    assert "Mehrere Einträge" in claims and "old-pdc" in claims and "pdc-1" in claims
+    assert "Alter Titel" in orphan and "02.03.2026 18:45" in orphan and "2" in orphan
+    assert "weiterer" in duplicate and "Live-Titel" in duplicate
+    assert "2" in payload_match and "gespeicherten" in payload_match
+    assert event.title in added and "nicht bestätigt" in added
+    assert event.title in edited and "aktualisieren" in edited
+    assert all(dvbms.channel.name in message for message in messages[:-1])
+    assert unknown == "other conflict"
 def test_an_owner_is_found_by_signature_when_ids_changed() -> None:
     """DVBMS renumbers timers, so the signature is the only stable link."""
     dvbms = FakeDvbms()

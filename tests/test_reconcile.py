@@ -1360,6 +1360,110 @@ def _seed_owner(
     return registry
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_one_live_timer_cannot_be_edited_for_three_airings(tmp_path, reverse):
+    events = [event(str(i), str(i), datetime(2032, 1, 1, 14, 10 + i * 20)) for i in range(3)]
+    live = timer(events[2])
+    intents = [replace(add_intent(e), action="keep", timer_id=live.timer_id) for e in events]
+    registry = _seed_owner(tmp_path, intents[2].event_key, [], live)
+    client = StatefulDvbms([live])
+    result = asyncio.run(reconcile_timers(
+        client, registry, DesiredTimerSet(tuple(reversed(intents) if reverse else intents), ()), options()
+    ))
+    assert client.edit_calls == 1 and client.add_calls == 0 and not client.deleted_ids
+    assert client.timers[0].event_id == "2"
+    assert [row.event_key for row in registry.load_managed_timers()] == [intents[2].event_key]
+    assert len(result.conflicts) == 2
+
+
+def test_competing_edits_without_an_exact_winner_are_not_sent(tmp_path):
+    live = timer(event("old", "old", datetime(2032, 1, 1, 14, 30)))
+    registry = _seed_owner(tmp_path, _slot("old", "old"), [], live)
+    client = StatefulDvbms([live])
+    intents = tuple(replace(add_intent(event(str(i), str(i), datetime(2032, 1, 1, 14, i))),
+                            action="keep", timer_id=live.timer_id) for i in (10, 50))
+    report = asyncio.run(reconcile_timers(client, registry, DesiredTimerSet(intents, ()), options()))
+    assert not client.edit_calls and not client.deleted_ids and not client.add_calls
+    assert len(report.conflicts) == 2
+    assert registry.load_managed_timers()[0].event_key == _slot("old", "old")
+
+
+def test_adjacent_add_is_not_suppressed_by_an_already_planned_timer(tmp_path):
+    first = event("one", "one", datetime(2032, 1, 1, 14, 30))
+    second = event("two", "two", datetime(2032, 1, 1, 15, 0))
+    keep = replace(add_intent(first), action="keep", timer_id="41")
+    live = timer(first)
+    registry = _seed_owner(tmp_path, keep.event_key, [], live)
+    client = StatefulDvbms([live])
+    desired = DesiredTimerSet((add_intent(second), keep), ())
+    asyncio.run(reconcile_timers(client, registry, desired, options()))
+    assert client.add_calls == 1 and not client.deleted_ids
+    assert {r.event_key: r.timer_id for r in registry.load_managed_timers()} == {
+        keep.event_key: "41", add_intent(second).event_key: "101",
+    }
+
+
+def test_failed_edit_cannot_rekey_an_unchanged_neighbour(tmp_path):
+    class RejectEdit(StatefulDvbms):
+        async def edit_timer(self, timer_id, airing, opts):
+            raise DvbmsError("rejected")
+
+    live = timer(event("old", "old", datetime(2032, 1, 1, 14, 30)))
+    registry = _seed_owner(tmp_path, _slot("old", "old"), [], live)
+    intent = replace(add_intent(event("new", "new", datetime(2032, 1, 1, 15, 0))),
+                     action="keep", timer_id="41")
+    report = asyncio.run(reconcile_timers(RejectEdit([live]), registry, DesiredTimerSet((intent,), ()), options()))
+    assert not report.edited and report.conflicts
+    assert registry.load_managed_timers()[0].event_key == _slot("old", "old")
+
+
+def test_pending_add_cannot_take_another_episodes_timer(tmp_path):
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    first = event("one", "one", datetime(2032, 1, 1, 14, 30))
+    second = event("two", "two", datetime(2032, 1, 1, 15, 0))
+    for airing in (first, second):
+        intent = add_intent(airing)
+        registry.record_pending(TimerOperation(
+            airing.event_id, intent.event_key, intent.movie_key, "add",
+            json.dumps({"title": airing.title, "start": airing.start.isoformat()}),
+        ))
+    client = StatefulDvbms([timer(second)])
+    report = asyncio.run(reconcile_timers(
+        client, registry, DesiredTimerSet((add_intent(first), add_intent(second)), ()), options()
+    ))
+    assert report.conflicts and not client.deleted_ids and not client.add_calls
+    assert [r.event_key for r in registry.load_managed_timers()] == [add_intent(second).event_key]
+
+
+def test_repurposing_a_timer_does_not_delete_the_original_airings_remaining_copy(tmp_path):
+    live = timer(event("one", "one", datetime(2032, 1, 1, 14, 30)), source="API")
+    registry = _seed_owner(tmp_path, _slot("one", "one"), [], live)
+    client = StatefulDvbms([live, replace(live, timer_id="42", guid="other")])
+    replacement = add_intent(event("new", "new", datetime(2032, 1, 2, 14, 30)))
+    desired = DesiredTimerSet((replacement,), ())
+    preview = asyncio.run(reconcile_timers(client, registry, desired, options(), dry_run=True))
+    result = asyncio.run(reconcile_timers(client, registry, desired, options()))
+    assert preview.edited == result.edited == 1
+    assert preview.deleted == result.deleted == 0
+    assert not client.deleted_ids
+
+
+def test_one_successful_add_does_not_confirm_a_failed_neighbour(tmp_path):
+    class MissingFirst(StatefulDvbms):
+        async def add_timer(self, airing, opts):
+            if airing.event_id == "one":
+                raise DvbmsError("rejected")
+            await super().add_timer(airing, opts)
+
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    first = event("one", "one", datetime(2032, 1, 1, 14, 30))
+    second = event("two", "two", datetime(2032, 1, 1, 15, 0))
+    desired = DesiredTimerSet((add_intent(first), add_intent(second)), ())
+    result = asyncio.run(reconcile_timers(MissingFirst(), registry, desired, options()))
+    assert result.added == 1 and len(result.conflicts) == 1
+    assert [r.event_key for r in registry.load_managed_timers()] == [add_intent(second).event_key]
+
+
 def test_an_ambiguous_alias_owner_is_never_deleted_but_reported(tmp_path) -> None:
     """Two live timers under the historical aliases: no delete, a conflict, and
     the registry row stays for manual resolution."""

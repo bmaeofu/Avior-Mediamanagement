@@ -338,6 +338,7 @@ from .reconcile import (
     delete_finished_timers,
     reconcile_timers,
 )
+from .timer_conflicts import format_timer_conflicts
 from .applog import ApplicationLog
 from .mediathek import (
     MediathekError,
@@ -1640,25 +1641,24 @@ class TimerApplication:
             except OSError:
                 pass
             timings["timers"] = time.perf_counter() - started
-            # Repair first: a timer claimed by several rows cannot be planned
-            # reliably, and the duplicates would survive every later cycle.
-            pruned = self.registry.prune_duplicate_owners(timers)
-            if pruned:
-                logging.getLogger(__name__).info(
-                    "dropped %d registry rows that duplicated another timer", pruned
-                )
-            # Then follow a timer whose identity drifted: the row still names the
-            # broadcast, the stored id no longer exists. Without this the timer
-            # looks foreign and the plan schedules a second one for it.
             ownership_conflicts: list[str] = []
-            reclaimed = self.registry.reclaim_ownership(timers, ownership_conflicts)
-            self.timers_reclaimed = len(reclaimed)
-            if reclaimed:
-                logging.getLogger(__name__).info(
-                    "reclaimed %d timer(s) whose stored id had drifted: %s",
-                    len(reclaimed),
-                    ", ".join(f"{old_id or 'none'}->{new_id}" for _key, old_id, new_id in reclaimed[:10]),
-                )
+            self.timers_reclaimed = 0
+            if commit:
+                # Both repairs write to the registry. A preview must show the
+                # outstanding disputes, not resolve them behind the user's back.
+                pruned = self.registry.prune_duplicate_owners(timers)
+                if pruned:
+                    logging.getLogger(__name__).info(
+                        "dropped %d registry rows that duplicated another timer", pruned
+                    )
+                reclaimed = self.registry.reclaim_ownership(timers, ownership_conflicts)
+                self.timers_reclaimed = len(reclaimed)
+                if reclaimed:
+                    logging.getLogger(__name__).info(
+                        "reclaimed %d timer(s) whose stored id had drifted: %s",
+                        len(reclaimed),
+                        ", ".join(f"{old_id or 'none'}->{new_id}" for _key, old_id, new_id in reclaimed[:10]),
+                    )
             if ownership_conflicts:
                 logging.getLogger(__name__).warning(
                     "%d ambiguous timer assignment(s) left untouched: %s",
@@ -1763,7 +1763,7 @@ class TimerApplication:
                 # see what a rule change would do before applying it.
                 self._phase("commit", "dry run")
                 started = time.perf_counter()
-                self.last_report = await reconcile_timers(
+                report = await reconcile_timers(
                     self.client,
                     self.registry,
                     desired,
@@ -1776,7 +1776,7 @@ class TimerApplication:
             elif intent_count or has_managed:
                 self._phase("commit", f"{intent_count} intents")
                 started = time.perf_counter()
-                self.last_report = await reconcile_timers(
+                report = await reconcile_timers(
                     self.client,
                     self.registry,
                     desired,
@@ -1792,8 +1792,17 @@ class TimerApplication:
                 # timer pull and reported it as a commit in progress.
                 self._phase("commit", "nothing to reconcile")
                 started = time.perf_counter()
-                self.last_report = ReconcileReport()
-            self.last_report.conflicts.extend(ownership_conflicts)
+                report = ReconcileReport()
+            if report.conflicts or ownership_conflicts:
+                messages = format_timer_conflicts(
+                    report.conflicts + ownership_conflicts,
+                    self.registry,
+                    timers,
+                    stored,
+                    {channel.channel_id: channel.name for channel in (*config.channels, *live_channels)},
+                )
+                report = replace(report, conflicts=messages)
+            self.last_report = report
             timings["commit"] = time.perf_counter() - started
             self.last_phase_timings = timings
             self.last_status = "ok"

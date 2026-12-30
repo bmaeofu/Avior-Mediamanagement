@@ -145,6 +145,32 @@ async def reconcile_timers(
     for key in sorted(disputed):
         report.conflicts.append(f"ambiguous timer ownership for {key}")
     blocked_event_keys.update(disputed)
+    # All edits use the same opening snapshot. Reserve direct matches before
+    # considering reuse so neither ordering nor a delayed refresh can assign
+    # one physical timer to multiple broadcasts.
+    matches = {
+        intent.event_key: _timer_for_intent(intent, live_timers, cache.index())
+        for intent in intents
+    }
+    requests: dict[str, set[str]] = {}
+    for intent in intents:
+        current = matches[intent.event_key]
+        if current is not None and (
+            intent.action != "add" or intent.timer_id or _slot_key_for(current) == intent.event_key
+        ):
+            requests.setdefault(current.timer_id, set()).add(intent.event_key)
+    direct = set(requests)
+    for key, current in matches.items():
+        if current is None:
+            continue
+        if current.timer_id not in direct:
+            requests.setdefault(current.timer_id, set()).add(key)
+        elif key not in requests[current.timer_id]:
+            # A separately planned add matched its neighbour by title.
+            matches[key] = None
+    assigned_event_keys.update(by_id[tid].event_key for tid in requests if tid in by_id)
+    handled: set[str] = set()
+    projected_removed: set[str] = set()
     consecutive_add_failures = 0
     last_add_error = ""
     for intent in intents:
@@ -159,15 +185,21 @@ async def reconcile_timers(
             blocked_movie_keys.add(intent.movie_key)
             continue
 
-        live_timers = await cache.get()
-        current = _timer_for_intent(intent, live_timers, cache.index())
+        if event_key in handled:
+            continue
+        handled.add(event_key)
+        current = matches[event_key]
         if current is not None:
+            keys = requests[current.timer_id]
+            if len(keys) > 1 and _slot_key_for(current) != event_key:
+                report.conflicts.append(f"multiple planned airings for timer {current.timer_id}: {event_key}")
+                blocked_movie_keys.add(intent.movie_key)
+                continue
             owner = by_id.get(current.timer_id)
             if owner is None:
                 # An external timer suppresses a duplicate but is never adopted.
                 report.skipped += 1
                 continue
-            assigned_event_keys.add(owner.event_key)
             if _slot_is_frozen(current, freeze_window_minutes):
                 # Its recording starts now or within the window; a change here
                 # could wreck what is about to run, so the timer waits.
@@ -178,6 +210,8 @@ async def reconcile_timers(
                 or owner.event_key != event_key
             ):
                 if dry_run:
+                    if _slot_key_for(current) != event_key:
+                        projected_removed.add(current.timer_id)
                     report.edited += 1
                     assigned_event_keys.add(event_key)
                     continue
@@ -214,7 +248,9 @@ async def reconcile_timers(
             and not _slot_is_frozen(owner_and_timer[1], freeze_window_minutes)
         ):
             owner, existing = owner_and_timer
+            assigned_event_keys.add(owner.event_key)
             if dry_run:
+                projected_removed.add(existing.timer_id)
                 report.edited += 1
                 assigned_event_keys.add(event_key)
                 continue
@@ -241,9 +277,6 @@ async def reconcile_timers(
         # reloaded after the last write. Re-reading it here cost one full timer
         # transfer per add, which dominated a cycle with many new episodes.
         baseline = await cache.get()
-        if _timer_for_event(event, baseline) is not None:
-            report.skipped += 1
-            continue
         # A channel entry may override the timer defaults, and the deciding rule
         # may ask for every audio track.
         base_options = (channel_options or {}).get(event.channel_id, options)
@@ -278,10 +311,12 @@ async def reconcile_timers(
                 )
 
     clock = mark("intent_loop", clock)
-    if pending_edits and not dry_run:
-        confirmed_edits = await _verify_pending_edits(client, registry, pending_edits)
+    if pending_edits or pending_adds:
         cache.invalidate()
+        live_timers = await cache.get()
         forget_managed()
+    if pending_edits:
+        confirmed_edits = _verify_pending_edits(live_timers, registry, pending_edits)
         for operation, event_key in edit_event_keys:
             if operation.event_key in confirmed_edits:
                 report.edited += 1
@@ -289,10 +324,8 @@ async def reconcile_timers(
             else:
                 report.conflicts.append(f"could not safely update timer for {event_key}")
                 blocked_movie_keys.add(operation.movie_key)
-    if pending_adds and not dry_run:
-        confirmed = await _verify_pending_adds(client, registry, pending_adds)
-        cache.invalidate()
-        forget_managed()
+    if pending_adds:
+        confirmed = _verify_pending_adds(live_timers, registry, pending_adds)
         for operation, _payload in pending_adds:
             if operation.event_key in confirmed:
                 report.added += 1
@@ -328,6 +361,9 @@ async def reconcile_timers(
         obsolete.append(owner)
     if obsolete and dry_run:
         report.deleted += len(obsolete)
+        projected_removed.update(
+            current.timer_id for owner in obsolete if (current := cache.index().find_owner(owner))
+        )
     elif obsolete:
         deleted, _failed, conflicts = await _delete_owned_timers(
             client,
@@ -346,9 +382,8 @@ async def reconcile_timers(
     # A double add leaves two timers for one broadcast. The registry learned
     # about one of them, so the obsolete pass cannot see the copy - it is deleted
     # here, and only while the managed twin stays.
-    # The list read at the start of the pass is enough to see a copy that was
-    # there before it: the deletion below is verified against a fresh list.
-    duplicates = _duplicate_api_timers(live_timers, registry)
+    # A timer repurposed in this batch is no longer a witness for its old twin.
+    duplicates = _duplicate_api_timers(live_timers, registry, projected_removed)
     duplicates = [
         duplicate
         for duplicate in duplicates
@@ -376,7 +411,9 @@ def _recover_pending_operations(
     registry: TimerRegistry, timers: Sequence[TimerRecord]
 ) -> set[str]:
     blocked: set[str] = set()
-    for operation in registry.load_pending_operations():
+    pending = registry.load_pending_operations()
+    claimed = _claimed_slots(registry, timers) if pending else {}
+    for operation in pending:
         payload = json.loads(operation.payload_json)
         if operation.action == "delete":
             timer = _timer_for_operation(operation, payload, timers)
@@ -387,12 +424,44 @@ def _recover_pending_operations(
                 blocked.add(operation.event_key)
             continue
         timer = _timer_for_operation(operation, payload, timers, exclude_baseline=True)
-        if timer is None:
+        if (
+            timer is None
+            or (timer.source or "").casefold() not in ("", "api")
+            or (_slot_key_for(timer) != operation.event_key and not _matches_window(timer, payload))
+            or not _claim_result(claimed, operation, payload, timer)
+        ):
             registry.fail_operation(operation.operation_id, "pending timer mutation was not found in DVBMS timer list")
             blocked.add(operation.event_key)
         else:
             registry.commit_operation(operation.operation_id, timer)
     return blocked
+
+
+def _claimed_slots(registry: TimerRegistry, timers: Sequence[TimerRecord]) -> dict[str, set[str]]:
+    index = TimerOwnerIndex(timers)
+    claimed: dict[str, set[str]] = {}
+    for owner in registry.load_managed_timers():
+        timer = index.find(owner)
+        if timer is not None:
+            claimed.setdefault(timer.timer_id, set()).add(owner.event_key)
+        else:
+            for hits in index._tiers(owner):
+                for candidate in hits:
+                    claimed.setdefault(candidate.timer_id, set()).add(owner.event_key)
+    return claimed
+
+
+def _claim_result(
+    claimed: dict[str, set[str]], operation: TimerOperation, payload: dict[str, object], timer: TimerRecord
+) -> bool:
+    """A confirmation can move its own row, never adopt a neighbour's timer."""
+    keys = claimed.get(timer.timer_id)
+    if keys and keys != {operation.event_key} and (
+        operation.action != "edit" or keys != {payload.get("replace_event_key")}
+    ):
+        return False
+    claimed[timer.timer_id] = {operation.event_key}
+    return True
 
 
 async def _submit_timer_add(
@@ -414,13 +483,13 @@ async def _submit_timer_add(
     """
     event_key = _event_key(event)
     payload = _event_payload(event, movie_key, reason)
-    # The baseline is used once, by the confirmation pass of this cycle. Storing
-    # it with every add put the complete timer list into each journal row: 1300
-    # adds made the registry 507 MB and every payload read parse hundreds of
-    # megabytes. It is kept in memory only.
-    verification = dict(payload)
-    verification["preexisting_timer_refs"] = [
-        {"timer_id": timer.timer_id, "timer_guid": timer.guid} for timer in baseline
+    payload["pre_minutes"] = options.pre_minutes
+    payload["post_minutes"] = options.post_minutes
+    # Only a timer with the requested key or window can be confirmed. Keep
+    # those identities for crash recovery, not the full list for every add.
+    payload["prior_ids"] = [
+        timer.timer_id for timer in baseline if timer.channel_id == event.channel_id
+        and (_slot_key_for(timer) == event_key or _matches_window(timer, payload))
     ]
     operation = TimerOperation(uuid.uuid4().hex, event_key, movie_key, "add", json.dumps(payload))
     registry.record_pending(operation)
@@ -431,23 +500,30 @@ async def _submit_timer_add(
         # the entry is left for the confirmation pass to resolve. The caller
         # counts consecutive failures to stop a cycle against a dead endpoint.
         registry.fail_operation(operation.operation_id, str(exc))
-        return operation, verification, False, str(exc)
-    return operation, verification, True, ""
+        return operation, payload, False, str(exc)
+    return operation, payload, True, ""
 
 
-async def _verify_pending_adds(
-    client,
+def _verify_pending_adds(
+    refreshed: Sequence[TimerRecord],
     registry: TimerRegistry,
     submitted: Sequence[tuple[TimerOperation, dict[str, object]]],
 ) -> dict[str, TimerRecord]:
     """Resolve submitted adds against one refreshed timer list."""
     if not submitted:
         return {}
-    refreshed = await client.get_timers()
     confirmed: dict[str, TimerRecord] = {}
+    claimed = _claimed_slots(registry, refreshed)
+    requested = {operation.event_key for operation, _ in submitted}
     for operation, payload in submitted:
         current = _timer_for_operation(operation, payload, refreshed, exclude_baseline=True)
-        if current is None:
+        if (
+            current is None
+            or (_slot_key_for(current) != operation.event_key and (
+                _slot_key_for(current) in requested or not _matches_window(current, payload)
+            ))
+            or not _claim_result(claimed, operation, payload, current)
+        ):
             registry.fail_operation(
                 operation.operation_id, "added timer not present in refreshed timer list"
             )
@@ -479,6 +555,8 @@ async def _submit_timer_edit(
         return None
     event_key = _event_key(event)
     payload = _event_payload(event, movie_key, reason)
+    payload["pre_minutes"] = options.pre_minutes
+    payload["post_minutes"] = options.post_minutes
     payload["replace_event_key"] = owner.event_key
     payload["event_aliases"] = list(dict.fromkeys((*owner.event_aliases, owner.event_key)))
     operation = TimerOperation(uuid.uuid4().hex, event_key, movie_key, "edit", json.dumps(payload))
@@ -490,21 +568,26 @@ async def _submit_timer_edit(
     return operation, payload, event, current.timer_id
 
 
-async def _verify_pending_edits(
-    client,
+def _verify_pending_edits(
+    refreshed: Sequence[TimerRecord],
     registry: TimerRegistry,
     submitted: Sequence[tuple[TimerOperation, dict[str, object], EpgEvent, str]],
 ) -> set[str]:
     """Resolve submitted edits against one refreshed timer list."""
     if not submitted:
         return set()
-    index = _TimerIndex(await client.get_timers())
+    index = _TimerIndex(refreshed)
+    claimed = _claimed_slots(registry, refreshed)
     confirmed: set[str] = set()
     for operation, payload, event, previous_id in submitted:
-        current = index.find(event)
+        current = index.find_by_timer_id(previous_id)
         if current is None:
-            current = index.find_by_timer_id(previous_id)
-        if current is None:
+            current = index.find(event)
+        if (
+            current is None
+            or (_slot_key_for(current) != operation.event_key and not _matches_window(current, payload))
+            or not _claim_result(claimed, operation, payload, current)
+        ):
             registry.fail_operation(
                 operation.operation_id, "edited timer not present in refreshed timer list"
             )
@@ -740,24 +823,22 @@ def _timer_for_intent(
 class _TimerIndex:
     """Lookup by identity in O(1) without scanning the whole timer list.
 
-    _same_event normalises two titles per comparison, so searching a 3103-timer
-    list once per intent cost more than every DVBMS request together. The
-    identity fields and the fallback title are indexed once per list.
+    Index channel-scoped identities and candidate titles once per list.
     """
 
     def __init__(self, timers: Sequence[TimerRecord]) -> None:
         self._timers = timers
-        self._by_event_id: dict[str, TimerRecord] = {}
-        self._by_pdc: dict[str, TimerRecord] = {}
+        self._by_event_id: dict[tuple[str, str], TimerRecord] = {}
+        self._by_pdc: dict[tuple[str, str], TimerRecord] = {}
         # Keyed by channel and day, not by title: find() accepts a prefix, and a
         # title in the key made the lookup miss every entry.
         self._by_title: dict[tuple[str, object], list[TimerRecord]] = {}
         self.owners = TimerOwnerIndex(timers)
         for timer in timers:
             if timer.event_id:
-                self._by_event_id.setdefault(timer.event_id, timer)
+                self._by_event_id.setdefault((timer.channel_id, timer.event_id), timer)
             if timer.pdc:
-                self._by_pdc.setdefault(timer.pdc, timer)
+                self._by_pdc.setdefault((timer.channel_id, timer.pdc), timer)
             self._by_title.setdefault((timer.channel_id, timer.start.date()), []).append(timer)
 
     def find_by_timer_id(self, timer_id: str) -> TimerRecord | None:
@@ -768,12 +849,12 @@ class _TimerIndex:
 
     def find(self, event: EpgEvent) -> TimerRecord | None:
         if event.event_id:
-            candidate = self._by_event_id.get(event.event_id)
-            if candidate is not None and candidate.channel_id == event.channel_id:
+            candidate = self._by_event_id.get((event.channel_id, event.event_id))
+            if candidate is not None:
                 return candidate
         if event.pdc:
-            candidate = self._by_pdc.get(event.pdc)
-            if candidate is not None and candidate.channel_id == event.channel_id:
+            candidate = self._by_pdc.get((event.channel_id, event.pdc))
+            if candidate is not None:
                 return candidate
         wanted = normalize_title(event.title)
         if not wanted:
@@ -844,23 +925,37 @@ def _timer_for_operation(
             for item in payload.get("preexisting_timer_refs", [])
             if isinstance(item, dict)
         }
-        matches = [entry for entry in matches if (entry[0].timer_id, entry[0].guid or "") not in baseline]
-    # Same title, same day, several airings: the closest start is this one.
-    return min(matches, key=lambda entry: entry[1])[0] if matches else None
+        prior_ids = set(payload.get("prior_ids", ()))
+        matches = [
+            entry for entry in matches if entry[0].timer_id not in prior_ids
+            and (entry[0].timer_id, entry[0].guid or "") not in baseline
+        ]
+    if not matches:
+        return None
+    # Prefer the exact identity even when a neighbouring airing starts closer.
+    def rank(entry):
+        timer, distance = entry
+        return _slot_key_for(timer) != operation.event_key, distance
+
+    winner = min(matches, key=rank)
+    best = rank(winner)
+    if sum(rank(entry) == best for entry in matches) != 1:
+        return None
+    return winner[0]
 
 
-def _same_event(event: EpgEvent, timer: TimerRecord) -> bool:
-    if event.channel_id != timer.channel_id:
+def _matches_window(timer: TimerRecord, payload: Mapping[str, object]) -> bool:
+    """DVBMS can retain old EPG identifiers, but not a neighbour's time slot."""
+    if timer.channel_id != payload.get("channel_id"):
         return False
-    if event.event_id and timer.event_id == event.event_id:
-        return True
-    if event.pdc and timer.pdc == event.pdc:
-        return True
-    event_title = normalize_title(event.title)
-    timer_title = normalize_title(timer.title)
-    if not event_title or not timer_title or not (timer_title == event_title or timer_title.startswith(event_title)):
+    try:
+        start = datetime.fromisoformat(str(payload["start"]))
+        stop = datetime.fromisoformat(str(payload["stop"]))
+        pre = timedelta(minutes=int(payload.get("pre_minutes", 0)))
+        post = timedelta(minutes=int(payload.get("post_minutes", 0)))
+    except (KeyError, TypeError, ValueError, OverflowError):
         return False
-    return timer.start.date() == event.start.date() and abs((timer.start - event.start).total_seconds()) <= 3 * 60 * 60
+    return (timer.start, timer.stop) in ((start, stop), (start - pre, stop + post))
 
 
 def _still_present(
@@ -1123,7 +1218,7 @@ def _timer_identity(timer: TimerRecord) -> tuple[str, ...]:
 
 
 def _duplicate_api_timers(
-    live: Sequence[TimerRecord], registry: TimerRegistry
+    live: Sequence[TimerRecord], registry: TimerRegistry, projected_removed: set[str]
 ) -> list[TimerRecord]:
     """Timers that record a broadcast the registry already tracks with a timer.
 
@@ -1141,7 +1236,10 @@ def _duplicate_api_timers(
         timer.timer_id for owner in owners if owner.event_key in disputed
         for hits in index._tiers(owner) for timer in hits
     }
-    managed_identities = {_timer_identity(timer) for timer in live if timer.timer_id in managed_ids}
+    managed_identities = {
+        _timer_identity(timer) for timer in live
+        if timer.timer_id in managed_ids and timer.timer_id not in projected_removed
+    }
     return [
         timer
         for timer in live

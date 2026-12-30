@@ -176,14 +176,13 @@ def plan_movie_timers(
             # its timer is recording. A missing timer is an anomaly: an earlier
             # cycle failed or the timer was lost. It is reported, never repaired
             # with a recording that starts mid-broadcast.
-            match = next(
-                (
+            match = next((timer for timer in timers if _timer_event_key(timer) == _event_key(event)), None)
+            if match is None:
+                match = next((
                     timer for timer in timers
-                    if _timer_event_key(timer) == _event_key(event)
-                    or _same_event_signature(timer, event)
-                ),
-                None,
-            )
+                    if (timer.recording or timer.start <= now < timer.stop)
+                    and _same_event_signature(timer, event)
+                ), None)
             if match is not None:
                 intents.append(
                     TimerIntent(
@@ -213,6 +212,38 @@ def plan_movie_timers(
         if relaxed:
             relaxed_keys.add(_event_key(event))
         included[(movie_key, _episode_group_key(event, episode_patterns, name_excludes, subtitle_excludes))].append(event)
+
+    # Reserve exact EPG identities across episode groups before allowing the
+    # three-hour title fallback. One timer cannot cover a whole series block.
+    on_air = {intent.timer_id for intent in intents if intent.timer_id}
+    by_day: dict[tuple[str, object], list[EpgEvent]] = defaultdict(list)
+    future_keys: set[str] = set()
+    for airings in included.values():
+        for airing in airings:
+            future_keys.add(_event_key(airing))
+            by_day[airing.channel_id, airing.start.date()].append(airing)
+    matches_by_key: dict[str, list[TimerRecord]] = defaultdict(list)
+    for timer in timers:
+        if timer.timer_id in on_air or not (timer.recording or timer.start > now):
+            continue
+        key = _timer_event_key(timer)
+        if key in future_keys:
+            matches_by_key[key].append(timer)
+            continue
+        nearest: list[str] = []
+        distance = None
+        for airing in by_day.get((timer.channel_id, timer.start.date()), ()):
+            if not _same_event_signature(timer, airing):
+                continue
+            delta = abs(timer.start - airing.start)
+            if distance is None or delta < distance:
+                nearest.clear()
+                distance = delta
+            if delta == distance:
+                nearest.append(_event_key(airing))
+        # Equal distances must reach the reconciliation conflict guard together.
+        for candidate in nearest:
+            matches_by_key[candidate].append(timer)
 
     for (movie_key, group_key), movie_events in included.items():
         base_key, event_year = _split_movie_key(movie_key)
@@ -362,12 +393,10 @@ def plan_movie_timers(
         matched_timers: dict[str, TimerRecord] = {}
         for event in movie_events:
             key = _event_key(event)
-            match = next(
-                (
-                    timer for timer in open_timers
-                    if _timer_event_key(timer) == key or _same_event_signature(timer, event)
-                ),
-                None,
+            match = min(
+                (timer for timer in matches_by_key.get(key, ()) if timer in open_timers),
+                key=lambda timer: (_timer_event_key(timer) != key, abs(timer.start - event.start)),
+                default=None,
             )
             if match is not None:
                 matched_timers[key] = match
