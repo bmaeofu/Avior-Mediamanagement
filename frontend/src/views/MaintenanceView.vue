@@ -131,7 +131,8 @@ const recommendationRunning = computed(() => Boolean(recommendationJob.value?.ru
 const recommendationProgress = computed(() => {
   const job = recommendationJob.value;
   if (!job) return "";
-  return `${job.done}/${job.total}${job.current ? ` · ${job.current}` : ""}`;
+  const current = job.current === "Waiting for quota" ? t("Waiting for quota") : job.current;
+  return `${job.done}/${job.total}${current ? ` · ${current}` : ""}`;
 });
 
 function openManual() {

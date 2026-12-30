@@ -1715,7 +1715,10 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                       ? t("Prefilling genres {done}/{total}", {
                           done: library.genrePrefill.value.done,
                           total: library.genrePrefill.value.total,
-                        })
+                        }) +
+                        (library.genrePrefill.value.current === "Waiting for quota"
+                          ? ` · ${t("Waiting for quota")}`
+                          : "")
                       : t("Prefill genres")
                   }}
                 </RowActionBtn>

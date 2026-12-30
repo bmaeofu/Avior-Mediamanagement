@@ -1192,6 +1192,7 @@ export const de: Record<string, string> = {
   "No recommendation": "Ohne Empfehlung",
   Recommendations: "Empfehlungen",
   "Recommendations {progress}": "Empfehlungen {progress}",
+  "Waiting for quota": "Wartet auf Kontingent",
   "NFO ok": "NFO in Ordnung",
   "Mark selected NFOs as ok": "Ausgewählte NFOs als ok markieren",
   "Ask the Decisions model for a recommendation": "Das Entscheidungsmodell um eine Empfehlung fragen",

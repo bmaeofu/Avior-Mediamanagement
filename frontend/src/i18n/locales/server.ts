@@ -70,6 +70,8 @@ export const serverEnFromDe: Record<string, string> = {
   "Admin-Berechtigung erforderlich": "Administrator privileges required",
   "Benutzername oder Passwort ist falsch": "Invalid username or password",
   "Unbekannter Wiedergabemodus.": "Unknown playback mode.",
+  "Das LLM-Kontingent ist erschöpft. Bitte später erneut starten.":
+    "The LLM quota is exhausted. Please start again later.",
   "Die Zeit muss im Format HH:MM vorliegen.": "Enter the time in HH:MM format.",
   "Der Start des Zeitfensters muss vor dem Ende liegen.": "The play window must start before it ends.",
   "Admin-Token ist ungültig": "Invalid admin token",

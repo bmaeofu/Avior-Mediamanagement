@@ -17,6 +17,7 @@ from dataclasses import replace
 import time
 import xml.etree.ElementTree as ET
 from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
 from pathlib import Path
@@ -4206,6 +4207,21 @@ def _genre_prompt(template: str | None, numbered: str) -> str:
     return base + "\n" + numbered
 
 
+class DecisionQuotaExhausted(RuntimeError):
+    """The service answered 429: its budget is empty, the model itself is fine."""
+
+
+class DecisionQuotaTimeout(Exception):
+    """No quota came back in time. Not a RuntimeError, so no fallback swallows it."""
+
+
+_QUOTA_POLL_SECONDS = 10.0
+_QUOTA_WAIT_SECONDS = 300.0
+_QUOTA_WAITING = "Waiting for quota"  # Translated by the frontend.
+# Job state that shows the wait; both decision jobs run in their own thread.
+_quota_state: ContextVar[dict[str, object] | None] = ContextVar("quota_state", default=None)
+
+
 @dataclass(frozen=True)
 class ConfiguredEndpoint:
     """Public decision route; the service owns credentials, protocol and budget."""
@@ -4221,6 +4237,8 @@ class ConfiguredEndpoint:
             f"{self.base_url}/decisions", timeout=self.timeout, trust_env=False,
             json={"id": self.service_id, "input_text": text, "questions": questions},
         )
+        if response.status_code == 429:
+            raise DecisionQuotaExhausted("Decision quota exhausted")
         if response.status_code != 200:
             chat_module.raise_for_policy(response)
             raise RuntimeError("Decision service unavailable")
@@ -4262,15 +4280,47 @@ def _decision_api_answers(
     questions: Mapping[str, object],
     label: str,
 ) -> dict[str, object] | None:
-    """POST one Decisions API batch through the shared library provider."""
+    """POST one Decisions API batch, waiting while the service quota is empty.
+
+    Only an outage returns None and lets the next model answer. An empty quota
+    is temporary: the same batch is sent again until the budget is back.
+    """
     configured = _configured_decision_endpoint(endpoint)
     if configured is None:
         return None
+    state = _quota_state.get()
+    shown = state.get("current") if state is not None else None
+    deadline = time.monotonic() + _QUOTA_WAIT_SECONDS
+    while True:
+        try:
+            answers = _decision_api_attempt(configured, input_text, questions, label)
+            break
+        except DecisionQuotaExhausted:
+            if time.monotonic() >= deadline:
+                raise DecisionQuotaTimeout(
+                    "Das LLM-Kontingent ist erschöpft. Bitte später erneut starten."
+                ) from None
+            if state is not None:
+                state["current"] = _QUOTA_WAITING
+            time.sleep(_QUOTA_POLL_SECONDS)
+    if state is not None:
+        state["current"] = shown
+    return answers
+
+
+def _decision_api_attempt(
+    configured: ConfiguredEndpoint,
+    input_text: str,
+    questions: Mapping[str, object],
+    label: str,
+) -> dict[str, object] | None:
     started = time.monotonic()
     answers = None
     try:
         answers = configured.decisions_batch(input_text, questions)
         return answers
+    except DecisionQuotaExhausted:
+        raise
     except (RuntimeError, ValueError, httpx.HTTPError) as exc:
         logging.getLogger(__name__).warning("%s failed: %s", label, type(exc).__name__)
         return None
@@ -4540,6 +4590,7 @@ def _run_scrape_recommendations(
 ) -> None:
     state = service.scrape_recommendation_job
     logger = logging.getLogger(__name__)
+    quota_token = _quota_state.set(state)
     try:
         configured_endpoints = [
             configured
@@ -4622,6 +4673,7 @@ def _run_scrape_recommendations(
     except Exception as exc:  # noqa: BLE001 - report the failure on the job state
         state["error"] = str(exc)
     finally:
+        _quota_state.reset(quota_token)
         state["running"] = False
         state["current"] = None
         state["finished_at"] = time.time()
@@ -4637,8 +4689,12 @@ def _run_genre_prefill(
     Grounded sources run first. Unresolved series and films go to the configured
     providers in batches of ten, cached by answering provider and prompt version.
     """
-    with _model_job("genre") as run:
-        _fill_genres(service, series_tv_genres, llm_endpoints, run)
+    quota_token = _quota_state.set(service.genre_prefill)
+    try:
+        with _model_job("genre") as run:
+            _fill_genres(service, series_tv_genres, llm_endpoints, run)
+    finally:
+        _quota_state.reset(quota_token)
 
 
 def _fill_genres(service, series_tv_genres, llm_endpoints, run) -> None:
@@ -4716,6 +4772,7 @@ def _fill_genres(service, series_tv_genres, llm_endpoints, run) -> None:
             providers = _genre_providers(llm_endpoints, template)
         processed_items = 0
         failed_items = 0
+        quota_error = None
         if providers:
             # One item per unresolved series, plus one per unresolved film.
             # A KrimiHD folder is a filing decision, not the film's genre.
@@ -4802,7 +4859,12 @@ def _fill_genres(service, series_tv_genres, llm_endpoints, run) -> None:
                 chunk = unresolved[start : start + 10]
                 labels = [label_for(key) for key in chunk]
                 state["current"] = f"LLM {start // 10 + 1}"
-                parsed = _llm_genre_batch(providers, labels, run)
+                try:
+                    parsed = _llm_genre_batch(providers, labels, run)
+                except DecisionQuotaTimeout as exc:
+                    # Keep every genre found so far; the next run continues here.
+                    quota_error = str(exc)
+                    break
                 processed_items += len(chunk)
                 state["done"] = len(verdicts) + processed_items
                 state["current"] = None
@@ -4836,7 +4898,7 @@ def _fill_genres(service, series_tv_genres, llm_endpoints, run) -> None:
             failed=failed_items,
             current=None,
             finished_at=time.time(),
-            error=None,
+            error=quota_error,
         )
     except Exception as exc:  # noqa: BLE001 - the button reports the failure
         logging.getLogger(__name__).exception("genre prefill failed")

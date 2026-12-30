@@ -22,7 +22,7 @@ import {
   undoLibraryMove,
 } from "../api";
 import { loadLibraryCache, saveLibraryCache } from "../bootCache";
-import { t } from "../i18n";
+import { t, tServer } from "../i18n";
 import { metadataIndexPresentation } from "../metadataIndexPresentation";
 import type { GenresPrefillStatus, LibraryResponse, MetadataIndexProgress, SeriesCatalogResponse, SeriesCatalogRow, SeriesGuidePrefillStatus, SeriesRatingPrefillStatus, SeriesRatingResponse, SeriesRatingSuggestion, SeriesResponse } from "../types";
 import {
@@ -1023,7 +1023,8 @@ export function useLibraryState(deps: UseLibraryStateDeps = {}) {
       if (!status.running) {
         stopGenrePrefillPolling();
         void loadLibrary();
-        void loadSeriesCatalog();
+        await loadSeriesCatalog();
+        if (status.error) seriesCatalogError.value = tServer(status.error);
       }
     } catch (error) {
       genrePrefill.value = {

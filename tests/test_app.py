@@ -1333,6 +1333,60 @@ def test_scrape_recommendation_job_provider_errors_do_not_cache(monkeypatch) -> 
     assert service.scrape_recommendation_job["failed"] == 0
 
 
+def test_decision_jobs_wait_for_quota_instead_of_using_the_fallback(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import avior_mediamanagement.app as app_module
+
+    service = _recommendation_service(monkeypatch, "A")
+    primary = {"typed": True, "service_id": "first", "api": "decisions", "base_url": "https://one.test", "model": "first"}
+    fallback = dict(primary, service_id="second", model="second")
+    statuses = [429, 429, 200]
+    calls, shown = [], []
+
+    def post(url, json=None, **_kwargs):
+        calls.append(json["id"])
+        return SimpleNamespace(
+            status_code=statuses.pop(0), json=lambda: {"answers": {"1__fits": {"noul": 0.9}}}
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(
+        app_module.time, "sleep",
+        lambda _seconds: shown.append(service.scrape_recommendation_job["current"]),
+    )
+    app_module._run_scrape_recommendations(service, [primary, fallback])
+    job = service.scrape_recommendation_job
+    assert calls == ["first"] * 3
+    assert shown == ["Waiting for quota"] * 2
+    assert (job["found"], job["failed"], job.get("error")) == (1, 0, None)
+
+
+def test_scrape_recommendation_job_stops_when_quota_stays_empty(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    import avior_mediamanagement.app as app_module
+
+    service = _recommendation_service(monkeypatch, *(f"Film {n:02}" for n in range(30)))
+    primary = {"typed": True, "service_id": "first", "api": "decisions", "base_url": "https://one.test", "model": "first"}
+    calls = []
+
+    def post(url, json=None, **_kwargs):
+        calls.append(json["id"])
+        return SimpleNamespace(
+            status_code=200 if len(calls) == 1 else 429,
+            json=lambda: {"answers": {key: {"noul": 0.9} for key in json["questions"]}},
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(app_module, "_QUOTA_WAIT_SECONDS", 0)
+    app_module._run_scrape_recommendations(service, [primary, dict(primary, service_id="second")])
+    job = service.scrape_recommendation_job
+    assert calls == ["first", "first"]
+    assert (job["running"], job["found"], job["current"]) == (False, 10, None)
+    assert "Kontingent" in job["error"]
+
+
 def test_scrape_recommendation_job_requires_native_decisions(monkeypatch) -> None:
     import avior_mediamanagement.app as app_module
 
@@ -7437,6 +7491,33 @@ def test_genre_prefill_retries_only_missing_and_caches_actual_provider(tmp_path,
     calls.clear()
     app_module._run_genre_prefill(service, {}, [{**primary, "model": "new"}])
     assert calls == ["1. Film: A\n2. Film: B\n3. Film: C"]
+
+
+def test_genre_prefill_keeps_results_when_quota_stays_empty(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import avior_mediamanagement.app as app_module
+
+    service, written = _genre_job(tmp_path, monkeypatch, *(f"Film {n:02}" for n in range(15)))
+    primary = {"typed": True, "service_id": "first", "api": "decisions", "base_url": "https://model", "model": "m"}
+    calls = []
+
+    def post(url, json=None, **_kwargs):
+        calls.append(json["id"])
+        return SimpleNamespace(
+            status_code=200 if len(calls) == 1 else 429,
+            json=lambda: {"answers": {
+                key: {"noul": 0.9 if key.endswith("__g0") else 0.1} for key in json["questions"]
+            }},
+        )
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setattr(app_module, "_QUOTA_WAIT_SECONDS", 0)
+    app_module._run_genre_prefill(service, {}, [primary, dict(primary, service_id="second")])
+    assert calls == ["first", "first"]
+    assert len(written) == 10
+    assert (service.genre_prefill["running"], service.genre_prefill["done"]) == (False, 10)
+    assert "Kontingent" in service.genre_prefill["error"]
 
 
 def test_genre_prefill_does_not_reuse_another_chat_protocol(tmp_path, monkeypatch):
