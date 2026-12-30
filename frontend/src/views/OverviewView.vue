@@ -63,7 +63,7 @@ const activeFilters = computed(() => {
 });
 
 const isAdmin = computed(() => core.session.value?.role === "admin");
-// user_ro may search and play; the server refuses it every change and AI search here.
+// user_ro may search, play and edit its own marks; the server refuses the rest here.
 const canChange = computed(() => core.session.value?.role !== "user_ro");
 const canOpenMovieDb = computed(() =>
   core.visibleTabs.value.some((tab) => tab.value === "movie-db"),
@@ -704,7 +704,6 @@ function onMediathekSort(field: string): void {
                     {{ t("Desc") }}
                   </RowActionBtn>
                   <RowActionBtn
-                    v-if="canChange"
                     tone="neutral"
                     icon="mdi-star-outline"
                     :disabled="!selectedLibraryRow"
@@ -930,7 +929,6 @@ function onMediathekSort(field: string): void {
                     {{ t("Desc") }}
                   </RowActionBtn>
                   <RowActionBtn
-                    v-if="canChange"
                     tone="neutral"
                     icon="mdi-star-outline"
                     :disabled="!selectedRecordingRow"

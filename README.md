@@ -46,9 +46,9 @@ The service defines three roles. The server enforces permissions on every endpoi
 |---|---|
 | `admin` | all tabs, and is the only role that manages accounts |
 | `user_ti` | Overview, Chat, Mediathek, Timer planning, Timers, Filmdatenbank |
-| `user_ro` | Overview, Chat, Mediathek |
+| `user_ro` | Overview, Chat, Mediathek, Filmdatenbank (view, own marks and lists) |
 
-Inside a tab, the GUI also hides what the server refuses: **Run full cycle** in the header appears for `admin` only. In the Overview, `user_ro` can search the library, recording drive and timers, read descriptions and play recordings with the account's playback mode and daily window. It gets no marks, move, exclude, series or AI search controls, and no **Play** in the timer results. Chat answers offer `user_ro` no jump into that search.
+Inside a tab, the GUI also hides what the server refuses: **Run full cycle** in the header appears for `admin` only. In the Overview, `user_ro` can search the library, recording drive and timers, read descriptions, edit its own marks (rating, status, note) and play recordings with the account's playback mode and daily window. It gets no move, exclude, series or AI search controls, and no **Play** in the timer results. In the Filmdatenbank it can browse, search, filter and edit its own marks and lists; the server refuses every other write, and the controls for adding films, completing film data (**Daten ergänzen**), maintenance (**Wartung**) and AI search are hidden. Chat answers offer `user_ro` no jump into that search.
 
 ### Navigation and header
 
@@ -64,9 +64,9 @@ Recording Drive rows inherit the canonical genres from the first library copy wi
 
 ### Film database tab
 
-Filmdatenbank embeds the film database (`vendor/movie-db`) as a second container in this stack. The `movie-db` container listens on `http://movie-db:3000` inside the compose network; this service proxies it under `/movie-db/` and forwards the signed-in user via `x-user-id`, `x-user-name`, `x-user-email`, and `x-user-groups`. Because the film database relies on these headers, it does not maintain its own login or session and refuses requests without them.
+Filmdatenbank embeds the film database (`vendor/movie-db`) as a second container in this stack. The `movie-db` container listens on `http://movie-db:3000` inside the compose network; this service proxies it under `/movie-db/` and forwards the signed-in user via `x-user-id`, `x-user-name`, `x-user-email`, `x-user-groups`, and `x-user-read-only`. Because the film database relies on these headers, it does not maintain its own login or session and refuses requests without them.
 
-The Media Library's All view and the Overview's Media Library panel show a second icon on its own line in the IMDb column for recordings that have a film database entry (the id comes from the works copy in `state/works.sqlite`). Clicking it switches to this tab and prefilters the collection by the recording's title; one more click on the film opens its detail dialog. The icon is hidden for roles without access to the film database.
+The Media Library's All view and the Overview's Media Library panel show a second icon on its own line in the IMDb column for recordings that have a film database entry (the id comes from the works copy in `state/works.sqlite`). Clicking it switches to this tab and prefilters the collection by the recording's title; one more click on the film opens its detail dialog.
 
 The proxy client initializes lazily on the first `/movie-db` request to avoid loading the TLS certificate store at startup (which adds roughly 250 ms on Windows).
 

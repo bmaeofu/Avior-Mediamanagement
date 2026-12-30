@@ -8230,12 +8230,6 @@ def create_app(
         user = auth.current_user(request)
         if user is None:
             raise HTTPException(status_code=401, detail="Anmeldung erforderlich")
-        if user.role == ROLE_RO:
-            # The film database is not part of the read-only menu; the tab is
-            # hidden for that role and its data is refused here as well.
-            raise HTTPException(
-                status_code=403, detail="Kein Zugriff auf die Filmdatenbank"
-            )
         return user
 
     def movie_tmdb_id(tmdb_id: int) -> int:
@@ -8370,12 +8364,13 @@ def create_app(
     )
     async def proxy_movie_db(path: str, request: Request):
         user = auth.current_user(request)
-        if user is not None and user.role == ROLE_RO:
-            # Neither the page nor its API: the read-only role does not have the film
-            # database in its menu.
-            return JSONResponse(
-                {"detail": "Kein Zugriff auf die Filmdatenbank"}, status_code=403
-            )
+        if (
+            user is not None and user.role == ROLE_RO and request.method not in {"GET", "HEAD"}
+            and not re.fullmatch(r"api/lists(/\d+(/items(/-?\d+)?)?)?", path)
+        ):
+            # The read-only role edits what is its own: marks through the routes above
+            # and lists, whose owner the film database checks. Shared film data stays closed.
+            return JSONResponse({"detail": "Kein Zugriff für diese Rolle"}, status_code=403)
         if path.startswith("api/") and user is None:
             return JSONResponse({"detail": "Anmeldung erforderlich"}, status_code=401)
         headers = {

@@ -3,7 +3,7 @@ import type Database from "better-sqlite3";
 import { ensureUser } from "./users.js";
 
 export interface AuthedRequest extends Request {
-  user: { id: number; name: string; is_admin: number };
+  user: { id: number; name: string; is_admin: number; read_only: number };
 }
 
 /**
@@ -23,7 +23,7 @@ export function requireTrustedUser(db: Database.Database) {
       .split(",")
       .map((entry) => entry.trim().toLowerCase())
       .filter(Boolean);
-    (req as AuthedRequest).user = ensureUser(
+    const user = ensureUser(
       db,
       {
         id,
@@ -33,6 +33,8 @@ export function requireTrustedUser(db: Database.Database) {
       },
       groups.includes(adminGroup)
     );
+    // Nur für die Anzeige: Schreibzugriffe weist schon der Proxy ab.
+    (req as AuthedRequest).user = { ...user, read_only: req.header("x-user-read-only") === "1" ? 1 : 0 };
     next();
   };
 }

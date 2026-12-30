@@ -87,7 +87,11 @@ describe("Nutzer aus der Anbieter-Identität", () => {
 
   it("meldet den angemeldeten Menschen und braucht kein Bootstrap", async () => {
     const me = await request(app).get("/api/auth/me").set(asUser({ id: "sub-d", name: "Dana" }));
-    expect(me.body).toEqual({ id: 1, name: "Dana", is_admin: 0 });
+    expect(me.body).toEqual({ id: 1, name: "Dana", is_admin: 0, read_only: 0 });
+    const reader = await request(app)
+      .get("/api/auth/me")
+      .set({ ...asUser({ id: "sub-d", name: "Dana" }), "x-user-read-only": "1" });
+    expect(reader.body.read_only).toBe(1);
     const status = await request(app).get("/api/auth/status").set(asUser());
     expect(status.body).toEqual({ needsBootstrap: false });
   });

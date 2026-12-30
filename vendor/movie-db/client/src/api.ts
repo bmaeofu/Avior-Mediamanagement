@@ -2,6 +2,7 @@ export interface User {
   id: number;
   name: string;
   is_admin: number;
+  read_only: number;
 }
 
 export interface EnrichPreview {

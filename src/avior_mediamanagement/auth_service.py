@@ -60,9 +60,11 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         # Configuration is readable for every role; editing requires an admin.
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
-        # Search and play recordings; marks and every other change stay closed.
+        # Search and play recordings; changes to the library stay closed.
         "/api/library": frozenset({"GET"}),
         "/api/library/stream-token": frozenset({"POST"}),
+        # Marks belong to the account that set them, so every role writes its own.
+        "/api/library/marks": frozenset({"GET", "POST"}),
         "/api/timers": frozenset({"GET"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),
@@ -511,6 +513,8 @@ class AuthService:
             "x-user-name": user.username,
             "x-user-email": user.email,
             "x-user-groups": ",".join(groups),
+            # The client hides the controls whose writes the proxy refuses.
+            "x-user-read-only": "1" if user.role == ROLE_RO else "0",
         }
 
     def password_policy(self) -> dict[str, object]:

@@ -55,7 +55,7 @@ export const TAB_ROLES: Record<string, Role[]> = {
   timers: ["admin", "user_ti"],
   configuration: ["admin"],
   library: ["admin"],
-  "movie-db": ["admin", "user_ti"],
+  "movie-db": ["admin", "user_ti", "user_ro"],
   maintenance: ["admin"],
   history: ["admin"],
   log: ["admin"],

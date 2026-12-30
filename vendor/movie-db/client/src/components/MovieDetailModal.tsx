@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type ListSummary, type Movie, type PlayInfo } from "../api";
+import { useAuth } from "../auth";
 import { currentLocale, formatImdb, t, useLocale } from "../i18n";
 
 const STATUS_OPTIONS: Array<["neu" | "schauen" | "gesehen" | "kein_interesse", string]> = [
@@ -65,6 +66,7 @@ export default function MovieDetailModal({
   onSelectLand?: (land: string) => void;
   onSelectRegisseur?: (name: string) => void;
 }) {
+  const canEdit = useAuth().user?.read_only !== 1;
   const [lists, setLists] = useState<ListSummary[]>([]);
   const [inLists, setInLists] = useState<Set<number>>(new Set(movie.my_list_ids));
   const [note, setNote] = useState(movie.my_note ?? "");
@@ -318,12 +320,12 @@ export default function MovieDetailModal({
           </div>
         )}
 
-        <div className="enrich">
+        {canEdit && <div className="enrich">
           <button className="primary" onClick={enrich} disabled={enrichBusy}>
             {enrichBusy ? t("Vervollständige …") : t("Fehlende Daten nachtragen")}
           </button>
           {enrichMsg && <span>{enrichMsg}</span>}
-        </div>
+        </div>}
 
         <div className="note">
           <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder={t("Notiz…")} />

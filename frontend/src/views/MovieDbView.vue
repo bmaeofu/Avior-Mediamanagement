@@ -11,7 +11,7 @@ const iframeSrc = computed(() => movieDbIframeSrc(core.movieDbSearch.value));
 
 <template>
   <div class="movie-db-view">
-    <AiSearch view="movie-db" :apply="core.openMovieDbWithFilters" />
+    <AiSearch v-if="core.session.value?.role !== 'user_ro'" view="movie-db" :apply="core.openMovieDbWithFilters" />
     <!-- Its own application, its frame keeps its look; it speaks through
          the same origin, so no second login exists, localStorage propagates
          host locale changes live, and player clicks navigate window.top. -->

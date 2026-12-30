@@ -37,7 +37,7 @@ export function createApp(db: Database.Database, tmdb: TmdbClient, options: AppO
 
   app.get("/api/auth/me", (req, res) => {
     const user = (req as AuthedRequest).user;
-    res.json({ id: user.id, name: user.name, is_admin: user.is_admin });
+    res.json({ id: user.id, name: user.name, is_admin: user.is_admin, read_only: user.read_only });
   });
 
   const medienPraefixe = options.mediaPrefixes ?? mediaPrefixes();

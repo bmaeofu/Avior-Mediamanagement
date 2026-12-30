@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import RangeFilter from "../components/RangeFilter";
 import { useSearchParams } from "react-router-dom";
 import { api, ENRICH_FELD_LABELS, type EnrichField, type Movie } from "../api";
+import { useAuth } from "../auth";
 import MovieCard from "../components/MovieCard";
 import SearchModal from "../components/SearchModal";
 import MovieDetailModal from "../components/MovieDetailModal";
@@ -54,6 +55,7 @@ function MultiFilter({ label, all, options, selected, display = (value) => value
 
 export default function CollectionPage({ revision }: { revision: number }) {
   useLocale();
+  const { user } = useAuth();
   const [movies, setMovies] = useState<Movie[]>([]);
   const [ladend, setLadend] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -343,7 +345,7 @@ export default function CollectionPage({ revision }: { revision: number }) {
             <option key={value} value={value}>{label}</option>
           ))}
         </select>
-        <button className="primary" onClick={() => setSearchOpen(true)}>{t("+ Film hinzufügen")}</button>
+        {user?.read_only !== 1 && <button className="primary" onClick={() => setSearchOpen(true)}>{t("+ Film hinzufügen")}</button>}
         <button onClick={resetFilters} disabled={!hasFilter}>{t("Alle anzeigen")}</button>
       </div>
 

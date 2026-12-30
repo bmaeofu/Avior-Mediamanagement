@@ -1666,7 +1666,7 @@ def test_library_series_route_filters_sorts_and_pages(tmp_path: Path) -> None:
             "/api/auth/login", json={"username": "reader", "password": "reader-passwort-1"}
         )
         assert reader_login.status_code == 200
-        assert (await web.get("/api/library/series")).status_code == 403
+        assert (await web.get("/api/library/series")).status_code == 200
 
     asyncio.run(_run(app, scenario))
 

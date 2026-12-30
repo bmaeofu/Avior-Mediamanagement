@@ -150,16 +150,18 @@ def test_player_rechecks_access_after_issue(playback, change):
     run(app, scenario)
 
 
-def test_read_only_account_can_read_but_not_change_the_library(playback):
+def test_read_only_account_edits_own_marks_but_not_the_library(playback):
     app, movie, _ = playback
 
     async def scenario(web):
         await login(app, web, ROLE_RO)
         assert (await web.get("/api/library")).status_code == 200
         path = movie.as_posix()
+        marked = await web.post("/api/library/marks/detail", json={"path": path, "rating": 4, "status": "gesehen"})
+        assert marked.status_code == 200, marked.text
+        detail = await web.get("/api/library/marks/detail", params={"path": path})
+        assert detail.json()["rating"] == 4
         for url, body in [
-            ("/api/library/marks", {"path": path, "watched": True}),
-            ("/api/library/marks/detail", {"path": path}),
             ("/api/library/move", {"sources": [path], "target_directory": "/x"}),
             ("/api/library/rescan", {}),
         ]:

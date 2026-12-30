@@ -176,24 +176,47 @@ def test_the_read_only_role_reaches_the_overview_with_its_library_search(tmp_pat
 
 
 @pytest.mark.slow
-def test_the_read_only_role_cannot_open_the_film_database(tmp_path: Path) -> None:
-    """Neither the page nor the user data: the tab is hidden and the API refuses."""
+def test_the_read_only_role_views_the_film_database_and_edits_only_own_marks_and_lists(tmp_path: Path) -> None:
+    """The proxy passes reads with the read-only mark and refuses all writes but own marks and lists."""
     app = make_app(tmp_path)
     app.state.users.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
     app.state.users.create("planer", "planer-passwort-1", ROLE_TI, must_change_password=False)
 
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    app.state.movie_db = httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), base_url="http://movie-db:3000"
+    )
+
     async def scenario(web):
         await web.post("/api/auth/login", json={"username": "leser", "password": "leser-passwort-1"})
-        reader_page = await web.get("/movie-db/")
+        reader_page = await web.get("/movie-db/", headers={"x-user-read-only": "0"})
+        rated = await web.put("/movie-db/api/me/movies/5/rating", json={"sterne": 4})
+        assert rated.status_code == 204
         reader_data = await web.get("/movie-db/api/me/user-data")
+        writes = [
+            await web.post("/movie-db/api/collection", json={"tmdb_id": 5}),
+            await web.delete("/movie-db/api/collection/5"),
+            await web.post("/movie-db/api/collection/5/enrich", json={}),
+            await web.post("/movie-db/api/admin/enrich", json={}),
+            await web.delete("/movie-db/api/lists/%2e%2e/collection/5"),
+        ]
+        listed = await web.post("/movie-db/api/lists/3/items", json={"tmdb_id": 5})
+        assert listed.status_code == 200
         await web.post("/api/auth/login", json={"username": "planer", "password": "planer-passwort-1"})
         planner_data = await web.get("/movie-db/api/me/user-data")
-        return reader_page, reader_data, planner_data
+        return reader_page, reader_data, writes, planner_data
 
-    reader_page, reader_data, planner_data = run(app, scenario)
+    reader_page, reader_data, writes, planner_data = run(app, scenario)
 
-    assert reader_page.status_code == 403
-    assert reader_data.status_code == 403
+    assert reader_page.status_code == 200
+    assert reader_data.json()["mine"]["5"]["rating"] == 4
+    assert [entry.status_code for entry in writes] == [403] * 5
+    assert [request.headers["x-user-read-only"] for request in seen] == ["1", "1"]
     assert planner_data.status_code == 200
 
 
@@ -1100,6 +1123,7 @@ def test_auth_service_movie_db_user_headers_applies_admin_group(tmp_path: Path) 
         "x-user-name": "admin",
         "x-user-email": "",
         "x-user-groups": "stack-admins",
+        "x-user-read-only": "0",
     }
 
     oidc_admin = User(
