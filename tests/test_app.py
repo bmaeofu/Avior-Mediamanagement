@@ -719,6 +719,177 @@ def _dedup_api(monkeypatch, action: str, movie: Path) -> None:
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle_request)
 
 
+_SCRAPE = "/api/library/scrape-discrepancies"
+
+
+@pytest.fixture
+def manual_scrape(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    app, _ = _movie_db_app(tmp_path)
+    service = app.state.timer_service
+    service.environment = {"AVIOR_DEDUP_URL": "http://dedup/", "AVIOR_DEDUP_API_TOKEN": "token"}
+    calls = []
+    status = {}
+    path, other = _indexed_movies(service, tmp_path, ["Alpha", "Beta"])
+
+    def respond(_transport, request):
+        assert request.headers["Authorization"] == "Bearer token"
+        data = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, data))
+        if "reject" in status:
+            return httpx.Response(status["reject"], json={"detail": "http://dedup/private"})
+        if request.url.path == "/api/selection/candidates":
+            return httpx.Response(202, json={"session": "preview-1"})
+        if request.url.path == "/api/selection/candidates/preview-1":
+            if request.method == "DELETE":
+                return httpx.Response(204)
+            return httpx.Response(200, json={
+                "session": "preview-1", "path": path, "running": False, "stage": "done",
+                "error": None, "warnings": [], "source": "txt", "source_year": 2020,
+                "recording_title": "Alpha", "recording_info": None, "recording_plot": None,
+                "view": "titles", "has_more": False, "has_unassessed": False, "candidates": [],
+                **status,
+            })
+        if request.url.path == "/api/selection/jobs":
+            return httpx.Response(201, json={"job_id": "remote-1"})
+        assert request.url.path == "/api/selection/jobs/remote-1"
+        Path(path).with_suffix(".nfo").write_text(
+            '<episodedetails><year>2021</year><runtime>48</runtime>'
+            '<uniqueid type="tmdb_episode">56</uniqueid><tmdb_series_id>77</tmdb_series_id>'
+            '<avior_manual_match>true</avior_manual_match><nfostatus>nfo file ok</nfostatus>'
+            '<ratings><rating name="imdb"><value>7.5</value><votes>44</votes></rating></ratings>'
+            '</episodedetails>', encoding="utf-8",
+        )
+        return httpx.Response(200, json={
+            "running": False, "total": 1, "done": 1, "ok": 1, "failed": 0,
+            "current": None, "error": None, "results": [{"path": path, "ok": True}],
+        })
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        yield client, app, path, other, calls, status
+
+
+def _manual_preview(client, path):
+    response = client.post(_SCRAPE + "/candidates", json={"op": "search", "path": path})
+    assert response.status_code == 202
+    return response.json()["session"]
+
+
+def test_manual_scrape_preview_ownership_and_admin(manual_scrape):
+    client, app, path, other, calls, _ = manual_scrape
+    url = _SCRAPE + "/candidates"
+    assert client.post(url, json={"op": "search", "path": "/outside"}).status_code == 404
+    assert client.post(url, json={"op": "search", "path": path, "url": "bad"}).status_code == 422
+    assert not calls
+    session = _manual_preview(client, path)
+    follow = {"op": "episodes", "series_id": "series:5", "season": 0, "session": session, "path": path}
+    assert client.post(url, json=follow).status_code == 202
+    assert calls[-1] == ("POST", "/api/selection/candidates", follow)
+    assert client.get(f"{url}/{session}").json()["source_year"] == 2020
+    assert client.post(url, json={**follow, "season": False}).status_code == 422
+    assert client.post(url, json={**follow, "op": "titles"}).status_code == 422
+    manual = {"session": session, "candidate_id": "episode:56", "path": path}
+    assert client.post(_SCRAPE + "/manual", json={**manual, "tmdb_id": 56}).status_code == 422
+    assert client.post(_SCRAPE + "/manual", json={**manual, "path": other}).status_code == 409
+    assert client.post(url, json={**follow, "path": other}).status_code == 409
+    assert client.get(url + "/unknown").status_code == 410
+    for name, role, expected in [("second", "admin", 410), ("reader", "user_ro", 403)]:
+        app.state.users.create(name, "passwort-1234", role, must_change_password=False)
+        assert client.post("/api/auth/login", json={"username": name, "password": "passwort-1234"}).is_success
+        assert client.get(f"{url}/{session}").status_code == expected
+        assert client.delete(f"{url}/{session}").status_code == expected
+        assert client.post(url, json=follow).status_code == expected
+        assert client.post(_SCRAPE + "/manual", json=manual).status_code == expected
+    assert len(calls) == 3
+
+
+@pytest.mark.parametrize("field", ["path", "session"])
+def test_manual_scrape_mismatched_response_and_close(manual_scrape, field):
+    client, _, path, other, calls, status = manual_scrape
+    url = _SCRAPE + "/candidates/" + _manual_preview(client, path)
+    status[field] = other
+    assert client.get(url).status_code == 502
+    status.clear()
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 410
+    assert calls[-1][0] == "DELETE"
+
+
+def test_manual_scrape_preview_does_not_expose_internal_errors(manual_scrape):
+    client, _, path, _, _, status = manual_scrape
+    url = _SCRAPE + "/candidates/" + _manual_preview(client, path)
+    status.update(stage="error", error="GET http://dedup/private", warnings=["Bearer token", "OMDb fehlt"])
+    response = client.get(url)
+    assert response.status_code == 200 and response.json()["error"]
+    assert "http://dedup" not in response.text and "token" not in response.text
+    assert "OMDb fehlt" in response.json()["warnings"]
+
+
+def test_manual_scrape_upstream_error_and_expiry(manual_scrape):
+    client, _, path, _, calls, status = manual_scrape
+    session = _manual_preview(client, path)
+    manual = {"session": session, "candidate_id": "episode:56", "path": path}
+    for code in (409, 422, 410):
+        status["reject"] = code
+        response = client.post(_SCRAPE + "/manual", json=manual)
+        assert response.status_code == code
+        assert "http://dedup" not in response.text
+        assert not client.get(_SCRAPE + "/rescrape").json()["running"]
+    assert client.get(_SCRAPE + "/candidates/" + session).status_code == 410
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("index_error", [False, True])
+def test_manual_scrape_job_refreshes_episode_metadata(manual_scrape, monkeypatch, index_error):
+    client, app, path, _, calls, _ = manual_scrape
+    service = app.state.timer_service
+    session = _manual_preview(client, path)
+    manual = {"session": session, "candidate_id": "episode:56", "path": path}
+    service.scrape_add_rating_job["running"] = True
+    assert client.post(_SCRAPE + "/manual", json=manual).status_code == 409
+    service.scrape_add_rating_job["running"] = False
+    monkeypatch.setattr(service.works, "tmdb_for", lambda _: 42)
+    assert service.mark_keys(path)[0] == "tmdb:42"
+    service.media_marks.bind("admin", "tmdb:42", service.mark_keys(path))
+    service.library_metadata_worker.apply_rows([{"path": path, "nfo_recommendation": "mismatch"}])
+    if index_error:
+        def fail(rows):
+            raise OSError("db offline")
+        monkeypatch.setattr(service.library_metadata, "update_nfo_fields", fail)
+    job_id = "a" * 32
+    started = client.post(_SCRAPE + "/manual", json=manual, headers={"X-Job-Id": job_id})
+    assert started.status_code == 200
+    assert started.json()["job_id"] == job_id
+    for _ in range(200):
+        job = client.get(_SCRAPE + "/rescrape").json()
+        if not job["running"]:
+            break
+        time.sleep(0.01)
+    assert job["job_id"] == job_id and job["ok"] == 1 and not job["running"]
+    assert job["results"] == [{"path": path, "ok": True}]
+    assert client.post(_SCRAPE + "/manual", json=manual).status_code == 410
+    assert calls[1:] == [
+        ("POST", "/api/selection/jobs", {"action": "manual", "paths": [path],
+                                         "session": session, "candidate_id": "episode:56"}),
+        ("GET", "/api/selection/jobs/remote-1", None),
+    ]
+    if index_error:
+        assert "NFO gespeichert" in job["error"] and "Index" in job["error"]
+        return
+    assert job["error"] is None
+    assert service.media_marks.resolve("admin", service.mark_keys(path)) == "tmdb_episode:56"
+    for row in (service.library_metadata.get(path, Path(path).stat().st_mtime),
+                service.library_metadata_worker.rows[path]):
+        assert row["nfo_recommendation"] is None
+        assert row["manual_work_key"] == "tmdb_episode:56"
+        assert row["tmdb_id"] is None
+        assert row["nfo_year"] == 2021 and row["nfo_runtime"] == 48
+        assert row["imdb_rating"] == 7.5 and row["imdb_votes"] == 44
+
+
 def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, monkeypatch) -> None:
     from avior_mediamanagement import app as app_module
 
@@ -790,6 +961,7 @@ def test_library_scrape_discrepancies_rescrape_and_delete_nfo(tmp_path: Path, mo
                 break
             time.sleep(0.01)
         assert job["ok"] == 1
+        assert job["job_id"] and job["job_id"] == started.json()["job_id"]
         assert job["results"][0]["tmdb_id"] == 42
         assert service.library_metadata.get(movie_path.as_posix(), movie.modified)["nfo_year"] == 2001
         deleted = client.post(
@@ -858,6 +1030,7 @@ def test_library_scrape_discrepancies_add_rating_job(tmp_path: Path, monkeypatch
                 break
             time.sleep(0.01)
         assert job["ok"] == 1
+        assert job["job_id"] and job["job_id"] == started.json()["job_id"]
         assert job["results"][0]["tmdb_id"] == 42
 
 

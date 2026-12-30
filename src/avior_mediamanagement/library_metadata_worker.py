@@ -118,6 +118,7 @@ def read_movie_metadata(
         "year_diff": nfo.year_diff,
         "plot_sim_score": nfo.plot_sim_score,
         "nfo_score_type": nfo.score_type,
+        "manual_work_key": nfo.manual_work_key,
         "nfo_detail_scanned": 1,
         "discrepancy_scanned": 1,
         "genre": library_genre(movie.path, movie.path.stem, info_line=info_line or "") or None,
@@ -306,6 +307,7 @@ class LibraryMetadataWorker:
                 row["nfo_detail_scanned"] = 0
                 row["nfo_recommendation"] = None
                 row["nfo_recommendation_key"] = None
+                row["manual_work_key"] = None
                 row["video_runtime_scanned"] = 0
                 row["year_checked"] = 0
             self._rows_revision += 1
@@ -438,6 +440,7 @@ class LibraryMetadataWorker:
                     "year_diff": nfo.year_diff,
                     "plot_sim_score": nfo.plot_sim_score,
                     "nfo_score_type": nfo.score_type,
+                    "manual_work_key": nfo.manual_work_key,
                 }
             )
         if rows:

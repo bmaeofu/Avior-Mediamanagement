@@ -555,6 +555,39 @@ Mediamanagement shows progress and per-file results and refreshes the metadata i
 
 Scrape Discrepancies reads `library_metadata` without touching sidecars on page load. The metadata index stores `nfo_year`, `txt_year`, `nfo_runtime`, `txt_runtime`, `video_runtime` (the real video length from ffprobe), `nfo_score`, `nfo_status`, `year_diff`, `plot_sim_score` and `nfo_score_type` from each recording's `.nfo` (through the cached `nfo_details` reader) alongside the effective `year` (`nfo_year or sidecar_year or movie.year`). Existing rows get these values in a one-time backfill pass (`nfo_detail_scanned` / `discrepancy_scanned` / `video_runtime_scanned`); the runtime backfill probes only rows that carry an NFO runtime. A row is listed when its `<nfostatus>` starts with `Check nfo file` (case-insensitive; this covers `plot is empty or too short` and other shared-library check reasons). `Runtime diff` is computed from cached values as `nfo_runtime - video_runtime`, never by probing on list load. The table shows the path, year diff, plot similarity, NFO score, NFO score type, runtime diff, NFO status and recommendation, with long paths wrapped instead of cut off; the remaining metadata stays in the API/filter contract. Columns are sortable and filterable (server-side `filters` JSON); numeric fields `year_diff`, `plot_sim_score`, `nfo_score`, `runtime_diff`, `nfo_year`, `txt_year` accept operators such as `>2`, `>=0.8` or `<=12` as well as exact values, while `nfo_score_type`, `nfo_status` and `nfo_recommendation` are text filters. The **Recommendations** button starts a background Decisions-API job (`POST /api/library/scrape-discrepancies/recommend`, status via `GET`): batches of ten recordings receive only factual `.nfo` metadata/plot and the `.txt/.log` title, Info, description, year, runtime and country data, plus a short explanation that `NFO-*` fields come from the XML `.nfo` and the other fields from the `.txt/.log` files next to the recording, including what `Beschreibungs-Meta` (metadata segment) and `Beschreibung` (plot text) and the runtime fields mean (derived scores and statuses such as `nfo_score`, `plot_sim_score`, `year_diff`, `nfo_score_type`, `nfo_status` and `runtime_diff` stay in the UI/database and are not sent to the model) and return `fits` (“NFO passt zum .txt und .log”) or `mismatch` (“NFO ist falsch zugeordnet”); results are written and cached per input fingerprint in `library_metadata` after each batch, and the Maintenance table refreshes while the job is running so completed recommendations appear without waiting for the whole run. Selected rows can be marked with **NFO ok** (`POST /api/library/scrape-discrepancies/mark-ok`), which writes `<nfostatus>nfo file ok</nfostatus>` with the shared XML writer, rescraped (`POST /api/library/scrape-discrepancies/rescrape`), updated with **Add rating selected** (`POST /api/library/scrape-discrepancies/add-rating`, status via `GET`), or deleted after confirmation (`POST /api/library/scrape-discrepancies/delete-nfo`). The selected row also offers Play and Desc (sidecar viewer). Endpoint: `GET /api/library/scrape-discrepancies` (admin only; `limit`, `offset`, `sort`, `order`, `root`, `filters`).
 
+### Matching selected recordings manually
+
+**Rescrape selected** retries the checked recordings even after a recent
+failure. The `.scrapefail` waiting period applies only to directory runs.
+For a specific correction, choose **Match manually**. Review the checked
+recordings one at a time. Skip leaves the recording checked; Cancel ends
+the queue. Neither action writes an NFO.
+
+Avior-Dedup searches TMDb and OMDb, including TV movies and series. The
+production year comes from the recording's `.txt`, or the classic EPG
+block in its `.log` only if `.txt` is absent. The search accepts movies
+and episodes up to four years earlier or later, including both endpoints.
+Unknown years do not exclude matches. Select a series and season to see
+episodes; the series premiere year is not a filter.
+
+The shared library score determines the order. Chat explains the top ten
+matches, including ties at tenth place, and breaks score ties only. Load
+more results or request more assessments as needed. If a provider or chat
+is unavailable, the dialog reports it and keeps the available matches.
+You can confirm a low-scoring or unassessed match.
+
+**Apply match** asks for confirmation before replacing the NFO with the
+chosen movie or episode and its available ratings. The library index then
+refreshes that recording without a full scan. If only the refresh fails,
+the NFO is already saved. Do not submit the write again.
+
+Admin API under `/api/library/scrape-discrepancies`: `POST /candidates`
+starts a search or continues a preview; `GET` and `DELETE /candidates/{session}`
+read and close it. Previews belong to one user and recording. `POST /manual`
+takes `path`, `session` and `candidate_id`. Poll `GET /rescrape` for the
+matching `job_id` instead of repeating a write after losing the connection.
+Update Avior-Dedup before Mediamanagement. The existing connection settings apply.
+
 ## Cleaning the recording drive
 
 The **Clean recording drive** sub-tab of Maintenance groups housekeeping tasks that operate on `/recording_pool` and never touch `/media`. The first task, *Duplicate recordings in the pool*, compares DVBViewer's failed-recording pool against the library index and moves files that already exist in the library.

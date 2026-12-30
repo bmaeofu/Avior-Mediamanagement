@@ -52,6 +52,7 @@ _FIELDS = (
     "year_diff",
     "plot_sim_score",
     "nfo_score_type",
+    "manual_work_key",
     "nfo_detail_scanned",
     "nfo_recommendation",
     "nfo_recommendation_key",
@@ -131,6 +132,7 @@ class LibraryMetadataIndex:
                     year_diff INTEGER,
                     plot_sim_score REAL,
                     nfo_score_type TEXT,
+                    manual_work_key TEXT,
                     nfo_detail_scanned INTEGER DEFAULT 0,
                     nfo_recommendation TEXT,
                     nfo_recommendation_key TEXT,
@@ -171,6 +173,7 @@ class LibraryMetadataIndex:
                 ("year_diff", "INTEGER"),
                 ("plot_sim_score", "REAL"),
                 ("nfo_score_type", "TEXT"),
+                ("manual_work_key", "TEXT"),
                 ("nfo_detail_scanned", "INTEGER DEFAULT 0"),
                 ("nfo_recommendation", "TEXT"),
                 ("nfo_recommendation_key", "TEXT"),
@@ -533,6 +536,7 @@ class LibraryMetadataIndex:
                 row.get("year_diff"),
                 row.get("plot_sim_score"),
                 row.get("nfo_score_type"),
+                row.get("manual_work_key"),
                 row.get("path"),
                 row.get("video_mtime"),
             )
@@ -544,7 +548,7 @@ class LibraryMetadataIndex:
                     "UPDATE library_metadata SET nfo_year = ?, txt_year = ?,"
                     " nfo_runtime = ?, txt_runtime = ?, nfo_score = ?,"
                     " nfo_status = ?, year_diff = ?, plot_sim_score = ?,"
-                    " nfo_score_type = ?, discrepancy_scanned = 1,"
+                    " nfo_score_type = ?, manual_work_key = ?, discrepancy_scanned = 1,"
                     " nfo_detail_scanned = 1"
                     " WHERE path = ? AND video_mtime = ?",
                     values,
@@ -602,7 +606,7 @@ class LibraryMetadataIndex:
                     " nfo_score = NULL, nfo_status = NULL, year_diff = NULL,"
                     " plot_sim_score = NULL, nfo_score_type = NULL,"
                     " nfo_recommendation = NULL, nfo_recommendation_key = NULL,"
-                    " tmdb_id = NULL, imdb_rating = NULL,"
+                    " tmdb_id = NULL, manual_work_key = NULL, imdb_rating = NULL,"
                     " imdb_votes = NULL, tmdb_rating = NULL, tmdb_votes = NULL,"
                     " nfo_scanned = 0, nfo_detail_scanned = 0, discrepancy_scanned = 0,"
                     " video_runtime_scanned = 0, year_checked = 0,"
@@ -611,7 +615,7 @@ class LibraryMetadataIndex:
                 )
                 return cursor.rowcount
 
-    def update_nfo_fields(self, rows: Sequence[Mapping[str, object]]) -> None:
+    def update_nfo_fields(self, rows: Sequence[Mapping[str, object]]) -> int:
         """Store the values of a freshly rescraped or marked .nfo."""
         values = (
             (
@@ -622,6 +626,7 @@ class LibraryMetadataIndex:
                 row.get("year_diff"),
                 row.get("plot_sim_score"),
                 row.get("nfo_score_type"),
+                row.get("manual_work_key"),
                 row.get("tmdb_id"),
                 row.get("imdb_rating"),
                 row.get("imdb_votes"),
@@ -635,10 +640,11 @@ class LibraryMetadataIndex:
         )
         with closing(sqlite3.connect(self.path)) as connection:
             with connection:
-                connection.executemany(
+                cursor = connection.executemany(
                     "UPDATE library_metadata SET nfo_year = ?, nfo_runtime = ?,"
                     " nfo_score = ?, nfo_status = ?, year_diff = ?,"
-                    " plot_sim_score = ?, nfo_score_type = ?, tmdb_id = ?,"
+                    " plot_sim_score = ?, nfo_score_type = ?, manual_work_key = ?,"
+                    " tmdb_id = ?, tmdb_scanned = 1,"
                     " imdb_rating = ?, imdb_votes = ?, tmdb_rating = ?,"
                     " tmdb_votes = ?, year = ?,"
                     " nfo_recommendation = NULL, nfo_recommendation_key = NULL,"
@@ -647,6 +653,7 @@ class LibraryMetadataIndex:
                     " WHERE path = ? AND video_mtime = ?",
                     values,
                 )
+                return cursor.rowcount
 
     def update_txt_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
         """Fill only the .txt Title/Series of rows whose other fields are current."""

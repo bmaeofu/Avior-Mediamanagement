@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time as time_of_day, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
-from typing import Callable, Iterable, Mapping, Sequence, cast, get_type_hints
+from typing import Callable, Iterable, Literal, Mapping, Sequence, cast, get_type_hints
 
 import httpx
 import yaml
@@ -361,7 +361,9 @@ from .auth_service import (
 )
 from .oidc import OidcSettings
 from .marks import mark_candidates, nfo_tmdb_id
-from .scrape_rescrape import mark_nfo_ok, selection_updates
+from .scrape_rescrape import (
+    SelectionError, candidate_request, mark_nfo_ok, selection_updates, submit_manual,
+)
 from movie_metadata.moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
     SETTABLE_STATUSES,
@@ -493,6 +495,31 @@ class ScrapeDiscrepancyActionRequest(BaseModel):
 
 class ScrapeSelectionRequest(BaseModel, extra="forbid"):
     paths: list[str]
+
+
+class CandidateSearch(BaseModel, strict=True, extra="forbid"):
+    path: str
+    op: Literal["search"]
+
+
+class CandidateSession(BaseModel, strict=True, extra="forbid"):
+    path: str
+    session: str = Field(min_length=1)
+
+
+class CandidateUpdate(CandidateSession):
+    op: Literal["more", "assess", "titles"]
+
+
+class CandidateEpisodes(CandidateSession):
+    op: Literal["episodes"]
+    series_id: str = Field(min_length=1)
+    season: int = Field(ge=0)
+
+
+class ManualSelection(CandidateSession):
+    candidate_id: str = Field(min_length=1)
+
 
 class LibraryMoveRequest(BaseModel):
     sources: list[str]
@@ -1106,6 +1133,7 @@ class TimerApplication:
             "error": None,
         }
         self.scrape_rescrape_job: dict[str, object] = {
+            "job_id": None,
             "running": False,
             "total": 0,
             "done": 0,
@@ -1118,6 +1146,7 @@ class TimerApplication:
             "results": [],
         }
         self.scrape_add_rating_job: dict[str, object] = {
+            "job_id": None,
             "running": False,
             "total": 0,
             "done": 0,
@@ -2749,6 +2778,9 @@ class TimerApplication:
         tmdb_known = False
         sidecar_known = False
         if row is not None:
+            # The file catalogue and name aliases can still point at the rejected film.
+            if manual_key := row.get("manual_work_key"):
+                return [str(manual_key)]
             # The metadata index already holds what the sidecars said, so
             # the page never wakes the media array to re-read them.
             sidecar_title = str(row.get("txt_title") or "") or None
@@ -4990,25 +5022,26 @@ def _known_library_paths(service, paths: Sequence[str]) -> list[Path]:
     library = service.last_library
     if library is None:
         raise HTTPException(status_code=409, detail="Die Medienbibliothek wurde noch nicht eingelesen")
-    known = {movie.path.as_posix(): movie.path for movie in library.movies}
     result: list[Path] = []
     for value in paths:
-        path = known.get(value)
-        if path is None:
+        movie = library.by_path.get(value)
+        if movie is None:
             raise HTTPException(status_code=404, detail=f"Aufnahme ist nicht im Index: {value}")
-        result.append(path)
+        result.append(movie.path)
     return result
 
 
-def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
+def _refresh_nfo_metadata(service, paths: Sequence[str], *, manual: bool = False) -> None:
     library = service.last_library
     if library is None:
+        if manual:
+            raise RuntimeError("Kein Bibliotheksindex")
         return
     worker_rows: dict[str, dict[str, object]] = {}
     worker = getattr(service, "library_metadata_worker", None)
     if worker is not None:
         with worker.lock:
-            worker_rows = dict(worker.rows)
+            worker_rows = {value: worker.rows.get(value, {}) for value in paths}
     rows: list[dict[str, object]] = []
     for value in paths:
         movie = library.by_path.get(value)
@@ -5023,6 +5056,8 @@ def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
             except OSError:
                 continue
         details = nfo_details(path)
+        if manual and details.status != "nfo file ok":
+            raise RuntimeError("Neue NFO nicht lesbar")
         ratings = nfo_ratings(path)
         rows.append(
             {
@@ -5035,19 +5070,33 @@ def _refresh_nfo_metadata(service, paths: Sequence[str]) -> None:
                 "year_diff": details.year_diff,
                 "plot_sim_score": details.plot_sim_score,
                 "nfo_score_type": details.score_type,
+                "manual_work_key": details.manual_work_key,
                 "tmdb_id": nfo_tmdb_id(path),
+                "tmdb_scanned": 1,
+                "nfo_recommendation": None,
+                "nfo_recommendation_key": None,
                 **ratings,
-                "year": details.year or sidecar_year(path) or known.get("year"),
+                "year": details.year or sidecar_year(path) or (None if manual else known.get("year")),
             }
         )
+    if manual and not rows:
+        raise RuntimeError("Aufnahme nicht mehr im Index")
     if rows:
-        service.library_metadata.update_nfo_fields(rows)
+        updated = service.library_metadata.update_nfo_fields(rows)
+        if manual and not updated:
+            raise RuntimeError("Kein passender Indexeintrag")
         service.library_metadata_worker.apply_rows(rows)
 
 
-def _run_scrape_selection(service, action: str, paths: list[str], state: dict) -> None:
+def _run_scrape_selection(
+    service, action: str, paths: list[str], state: dict, *, job_id: str | None = None,
+) -> None:
     try:
-        for status in selection_updates(service.environment, action, paths):
+        updates = (
+            selection_updates(service.environment, action, paths, job_id=job_id)
+            if action == "manual" else selection_updates(service.environment, action, paths)
+        )
+        for status in updates:
             state.update(
                 done=status.done, ok=status.ok, failed=status.failed, current=status.current,
                 results=status.results, error=status.error,
@@ -5058,9 +5107,13 @@ def _run_scrape_selection(service, action: str, paths: list[str], state: dict) -
         try:
             updated = [row["path"] for row in state["results"] if row.get("ok")]
             if updated:
-                _refresh_nfo_metadata(service, updated)
+                _refresh_nfo_metadata(service, updated, manual=action == "manual")
         except Exception as exc:  # noqa: BLE001 - report index errors alongside job failures
-            state["error"] = f"{state['error'] or ''} Metadaten: {exc}".strip()
+            if action == "manual":
+                state["error"] = "NFO gespeichert, aber der Index konnte nicht aktualisiert werden."
+                logging.getLogger(__name__).exception("Manual match index update failed")
+            else:
+                state["error"] = f"{state['error'] or ''} Metadaten: {exc}".strip()
         state.update(running=False, current=None, finished_at=time.time())
 
 
@@ -6719,29 +6772,119 @@ def create_app(
                 row["play"] = links
         return result
 
-    def start_selection(request: Request, payload: ScrapeSelectionRequest, action: str, state: dict):
-        require_library_admin(request)
-        paths = _known_library_paths(service, payload.paths)
+    # Owned by the event loop; only the network calls run in worker threads.
+    previews: dict[str, tuple[str, str, str, float]] = {}
+
+    def expire_previews() -> None:
+        cutoff = time.monotonic() - 1800
+        for key in [key for key, entry in previews.items() if entry[3] <= cutoff]:
+            del previews[key]
+
+    def preview_path(user: User, session: str, path: str | None = None) -> str:
+        expire_previews()
+        entry = previews.get(session)
+        if not entry or entry[:2] != (user.username, user.created_at):
+            raise HTTPException(410, "Auswahl unbekannt oder abgelaufen. Bitte erneut suchen.")
+        if path is not None and path != entry[2]:
+            raise HTTPException(409, "Auswahl gehört zu einer anderen Aufnahme.")
+        _known_library_paths(service, [entry[2]])
+        previews[session] = (*entry[:3], time.monotonic())
+        return entry[2]
+
+    async def preview_call(method: str, path: str, session: str | None, payload=None):
+        try:
+            return await asyncio.to_thread(
+                candidate_request, service.environment, method,
+                path=path, session=session, payload=payload,
+            )
+        except SelectionError as exc:
+            if session and exc.status_code == 410:
+                previews.pop(session, None)
+            raise HTTPException(exc.status_code, str(exc)) from exc
+
+    @app.post("/api/library/scrape-discrepancies/candidates", status_code=202)
+    async def post_candidates(
+        request: Request, payload: CandidateSearch | CandidateUpdate | CandidateEpisodes,
+    ):
+        user = require_library_admin(request)
+        if isinstance(payload, CandidateSearch):
+            _known_library_paths(service, [payload.path])
+            result = await preview_call("POST", payload.path, None, payload.model_dump())
+            expire_previews()
+            key = result["session"]
+            if key in previews:
+                raise HTTPException(502, "Ungültige Sitzungskennung von Avior-Dedup.")
+            previews[key] = (user.username, user.created_at, payload.path, time.monotonic())
+            return result
+        path = preview_path(user, payload.session, payload.path)
+        return await preview_call("POST", path, payload.session, payload.model_dump())
+
+    @app.get("/api/library/scrape-discrepancies/candidates/{session}")
+    async def get_candidates(request: Request, session: str):
+        user = require_library_admin(request)
+        return await preview_call("GET", preview_path(user, session), session)
+
+    @app.delete("/api/library/scrape-discrepancies/candidates/{session}", status_code=204)
+    async def delete_candidates(request: Request, session: str):
+        user = require_library_admin(request)
+        path = preview_path(user, session)
+        previews.pop(session)
+        await preview_call("DELETE", path, session)
+        return Response(status_code=204)
+
+    async def start_selection(
+        request: Request, payload: ScrapeSelectionRequest | ManualSelection, action: str, state: dict,
+    ):
+        user = require_library_admin(request)
+        job_id = uuid.uuid4().hex
+        if isinstance(payload, ManualSelection):
+            paths = [preview_path(user, payload.session, payload.path)]
+            # The browser can correlate a lost POST response without resubmitting the write.
+            job_id = request.headers.get("X-Job-Id", job_id)
+            if not re.fullmatch(r"[a-f0-9]{32}", job_id):
+                raise HTTPException(422, "Ungültige Auftragskennung.")
+            if job_id == state.get("job_id"):
+                raise HTTPException(409, "Auftragskennung bereits verwendet.")
+        else:
+            paths = [path.as_posix() for path in _known_library_paths(service, payload.paths)]
         if not paths:
             raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")
         if service.scrape_rescrape_job.get("running") or service.scrape_add_rating_job.get("running"):
             raise HTTPException(status_code=409, detail="Ein Scrape-/Rating-Job läuft bereits")
+        # Reserve before the first await so all three actions share the same exclusion.
         state.update(
-            running=True, total=len(paths), done=0, ok=0, failed=0, current=None,
+            job_id=job_id, running=True, total=len(paths), done=0, ok=0, failed=0, current=None,
             started_at=time.time(), finished_at=None, error=None, results=[],
         )
+        remote_id = None
+        if isinstance(payload, ManualSelection):
+            try:
+                remote_id = await asyncio.to_thread(
+                    submit_manual, service.environment, payload.path, payload.session, payload.candidate_id,
+                )
+            except SelectionError as exc:
+                state.update(running=False, error=str(exc), finished_at=time.time())
+                if exc.status_code == 410:
+                    previews.pop(payload.session, None)
+                raise HTTPException(exc.status_code, str(exc)) from exc
+            previews.pop(payload.session, None)
         threading.Thread(
             target=_run_scrape_selection,
-            args=(service, action, [path.as_posix() for path in paths], state),
+            args=(service, action, paths, state),
+            kwargs={"job_id": remote_id} if remote_id else {},
             daemon=True,
         ).start()
         return dict(state)
+
+    @app.post("/api/library/scrape-discrepancies/manual")
+    async def post_manual_selection(request: Request, payload: ManualSelection):
+        return await start_selection(request, payload, "manual", service.scrape_rescrape_job)
 
     @app.post("/api/library/scrape-discrepancies/rescrape")
     async def post_library_scrape_discrepancies_rescrape(
         payload: ScrapeSelectionRequest, request: Request
     ):
-        return start_selection(request, payload, "rescrape", service.scrape_rescrape_job)
+        return await start_selection(request, payload, "rescrape", service.scrape_rescrape_job)
 
     @app.get("/api/library/scrape-discrepancies/rescrape")
     async def get_library_scrape_discrepancies_rescrape(request: Request):
@@ -6752,7 +6895,7 @@ def create_app(
     async def post_library_scrape_discrepancies_add_rating(
         payload: ScrapeSelectionRequest, request: Request
     ):
-        return start_selection(request, payload, "add_rating", service.scrape_add_rating_job)
+        return await start_selection(request, payload, "add_rating", service.scrape_add_rating_job)
 
     @app.get("/api/library/scrape-discrepancies/add-rating")
     async def get_library_scrape_discrepancies_add_rating(request: Request):

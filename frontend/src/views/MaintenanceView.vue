@@ -15,6 +15,8 @@ import {
   type ScrapeRescrapeJob,
 } from "../api";
 import { useAppState } from "../composables/useAppState";
+import { useManualScrape } from "../composables/useManualScrape";
+import ManualScrapeDialog from "../components/dialogs/ManualScrapeDialog.vue";
 import { TYPING_PAUSE_MS } from "../composables/formatters";
 import { useDebouncedRef } from "../composables/useDebounce";
 import { t, tServer } from "../i18n";
@@ -111,13 +113,33 @@ const addRatingProgress = computed(() => {
   if (!job) return "";
   return `${job.done}/${job.total}`;
 });
-const selectionBusy = computed(() => submitting.value !== null || rescrapeRunning.value || addRatingRunning.value);
+const manual = useManualScrape(
+  () => {
+    clearTimeout(selectionPoll);
+    selectionVersion++;
+    if (active) void pollSelection("manual");
+  },
+  async (path, warning) => {
+    selectedKeys.value.delete(path);
+    actionMessage.value = t("NFO saved for {path}.", { path });
+    actionError.value = warning ? tServer(warning) : null;
+    await loadDiscrepancies();
+  },
+);
+const selectionBusy = computed(() => submitting.value !== null || rescrapeRunning.value || addRatingRunning.value || !!manual.path || !!manual.pending);
 const recommendationRunning = computed(() => Boolean(recommendationJob.value?.running));
 const recommendationProgress = computed(() => {
   const job = recommendationJob.value;
   if (!job) return "";
   return `${job.done}/${job.total}${job.current ? ` · ${job.current}` : ""}`;
 });
+
+function openManual() {
+  if (!hasSelection.value || selectionBusy.value) return;
+  actionMessage.value = null;
+  actionError.value = null;
+  void manual.open(selectedPaths.value);
+}
 
 function playTooltip(row: ScrapeDiscrepancyRow | null): string {
   if (!row) return t("Select a row first");
@@ -187,20 +209,27 @@ function showSelectionResult(action: SelectionAction, job: ScrapeRescrapeJob): v
     : t("Rescraped {count} NFO file(s).", { count: job.ok });
 }
 
-async function pollSelection(action?: SelectionAction): Promise<void> {
+async function pollSelection(action?: SelectionAction | "manual"): Promise<void> {
   const version = selectionVersion;
   try {
     const [scrape, rating] = await Promise.all([
       action === "add_rating" ? null : getScrapeRescrapeJob(),
-      action === "rescrape" ? null : getScrapeAddRatingJob(),
+      !action || action === "add_rating" ? getScrapeAddRatingJob() : null,
     ]);
     if (!active || version !== selectionVersion) return;
     if (scrape) rescrapeJob.value = scrape;
     if (rating) addRatingJob.value = rating;
-    if (scrape?.running) action = "rescrape";
+    if (action === "manual" && scrape) {
+      if (!scrape.running || scrape.job_id !== manual.pending?.id) {
+        await manual.finish(scrape);
+        if (!manual.path && manual.error) actionError.value = manual.error;
+        if (active && version === selectionVersion && scrape.running) void pollSelection("rescrape");
+        return;
+      }
+    } else if (scrape?.running) action = "rescrape";
     else if (rating?.running) action = "add_rating";
     else {
-      if (action) {
+      if (action && action !== "manual") {
         actionError.value = null;
         showSelectionResult(action, (action === "rescrape" ? scrape : rating)!);
         await loadDiscrepancies();
@@ -209,7 +238,8 @@ async function pollSelection(action?: SelectionAction): Promise<void> {
     }
   } catch (err) {
     if (!active || version !== selectionVersion) return;
-    actionError.value = tServer(err instanceof Error ? err.message : String(err));
+    if (action === "manual") manual.error = t("Connection lost. Checking the job status without submitting again.");
+    else actionError.value = tServer(err instanceof Error ? err.message : String(err));
   }
   selectionPoll = setTimeout(() => void pollSelection(action), 1000);
 }
@@ -350,11 +380,16 @@ async function loadDiscrepancies(): Promise<void> {
 onActivated(() => {
   void loadDiscrepancies();
   active = true;
-  if (!submitting.value) void pollSelection(rescrapeRunning.value ? "rescrape" : addRatingRunning.value ? "add_rating" : undefined);
+  if (manual.pending) {
+    if (!manual.starting) void pollSelection("manual");
+  } else if (!submitting.value) {
+    void pollSelection(rescrapeRunning.value ? "rescrape" : addRatingRunning.value ? "add_rating" : undefined);
+  }
   void pollRecommendations();
 });
 function stopPolls(): void {
   active = false;
+  manual.close(true);
   selectionVersion++;
   clearTimeout(selectionPoll);
   stopRecommendationPoll();
@@ -443,6 +478,15 @@ watch(filtersQuery, () => void loadDiscrepancies());
           @click="startSelection('rescrape')"
         >
           {{ t("Rescrape selected") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="primary"
+          icon="mdi-magnify"
+          :disabled="!hasSelection || selectionBusy"
+          :title="hasSelection ? t('Match manually') : t('Select rows first')"
+          @click="openManual"
+        >
+          {{ t("Match manually") }}
         </RowActionBtn>
         <RowActionBtn
           tone="info"
@@ -571,6 +615,8 @@ watch(filtersQuery, () => void loadDiscrepancies());
         <SubTabs v-model="section" :items="sectionTabs" :label="t('Maintenance')" />
       </template>
     </HousekeepingView>
+
+    <ManualScrapeDialog v-if="manual.path" :dialog="manual" :warning="actionError" />
 
     <v-dialog v-model="deleteConfirmOpen" max-width="640" persistent>
       <v-card class="dialog-shell">

@@ -36,6 +36,7 @@ class NfoDetails(NamedTuple):
     year_diff: int | None
     plot_sim_score: float | None
     score_type: str | None
+    manual_work_key: str | None = None
 
 
 # as "erzählt" and every reading with errors="replace" produced "erz�hlt".
@@ -620,6 +621,14 @@ def _nfo_details_cached(path: str, modified: float) -> NfoDetails:
         if value:
             status = value
             break
+    manual_work_key = None
+    if root.findtext("avior_manual_match") == "true":
+        kind = "tmdb_episode" if root.tag == "episodedetails" else "tmdb"
+        for provider in (kind, "imdb"):
+            identifier = (root.findtext(f"uniqueid[@type='{provider}']") or "").strip()
+            if re.fullmatch(r"tt\d+" if provider == "imdb" else r"\d+", identifier):
+                manual_work_key = f"{provider}:{identifier}"
+                break
     return NfoDetails(
         year,
         runtime,
@@ -628,6 +637,7 @@ def _nfo_details_cached(path: str, modified: float) -> NfoDetails:
         _parse_int(root.findtext("year_diff")),
         _parse_float(root.findtext("plot_sim_score")),
         (root.findtext("nfo_score_type") or "").strip() or None,
+        manual_work_key,
     )
 
 

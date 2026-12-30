@@ -13,6 +13,8 @@ import type {
   IncludeRow,
   RunDetail,
   RunSummary,
+  ScrapeCandidateRequest,
+  ScrapePreview,
   GenresPrefillStatus,
   LibraryResponse,
   MetadataIndexProgress,
@@ -815,6 +817,7 @@ export function getScrapeDiscrepancies(params: {
 }
 
 export interface ScrapeRescrapeJob {
+  job_id: string | null;
   running: boolean;
   total: number;
   done: number;
@@ -834,6 +837,36 @@ export interface ScrapeRescrapeJob {
     before?: ScrapeNfoSnapshot;
     after?: ScrapeNfoSnapshot;
   }[];
+}
+
+const scrapeEndpoint = "/api/library/scrape-discrepancies";
+
+export function requestScrapeCandidates(data: ScrapeCandidateRequest): Promise<{ session: string }> {
+  return request(`${scrapeEndpoint}/candidates`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export function getScrapeCandidates(session: string): Promise<ScrapePreview> {
+  return request(`${scrapeEndpoint}/candidates/${encodeURIComponent(session)}`);
+}
+
+export async function discardScrapeCandidates(session: string): Promise<void> {
+  await fetchResponse(`${scrapeEndpoint}/candidates/${encodeURIComponent(session)}`, {
+    method: "DELETE", keepalive: true,
+  });
+}
+
+export function startManualScrape(
+  path: string, session: string, candidate_id: string, jobId: string,
+): Promise<ScrapeRescrapeJob> {
+  return request(`${scrapeEndpoint}/manual`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Job-Id": jobId },
+    body: JSON.stringify({ path, session, candidate_id }),
+  });
 }
 
 export function startScrapeRescrape(paths: string[]): Promise<ScrapeRescrapeJob> {

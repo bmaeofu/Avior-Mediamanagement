@@ -1,5 +1,50 @@
 import type { ChannelConfig } from "./config";
 
+export interface ScrapeCandidate {
+  id: string;
+  kind: "movie" | "series" | "episode";
+  title: string;
+  original_title: string | null;
+  year: number | null;
+  runtime: number | null;
+  plot: string | null;
+  countries: string[];
+  cast: string[];
+  tmdb_id: number | null;
+  imdb_id: string | null;
+  series_title: string | null;
+  season: number | null;
+  episode: number | null;
+  seasons: number[];
+  score: number | null;
+  fit: number | null;
+  reason: string | null;
+}
+
+export type ScrapeCandidateRequest = { path: string } & (
+  | { op: "search" }
+  | { op: "more" | "assess" | "titles"; session: string }
+  | { op: "episodes"; session: string; series_id: string; season: number }
+);
+
+export interface ScrapePreview {
+  session: string;
+  path: string;
+  running: boolean;
+  stage: "search" | "details" | "score" | "chat" | "done" | "error";
+  error: string | null;
+  warnings: string[];
+  source: "txt" | "log" | "none";
+  source_year: number | null;
+  recording_title: string | null;
+  recording_info: string | null;
+  recording_plot: string | null;
+  view: "titles" | "episodes";
+  has_more: boolean;
+  has_unassessed: boolean;
+  candidates: ScrapeCandidate[];
+}
+
 export interface StatusResponse {
   status: "not-run" | "running" | "ok" | "error" | "configuration-required" | string;
   avior_go_status: "not-configured" | "checking" | "connected" | "error";
