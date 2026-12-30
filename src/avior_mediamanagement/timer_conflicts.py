@@ -126,6 +126,17 @@ def format_timer_conflicts(
         grouped.setdefault(timer_id, {}).update(dict.fromkeys(rows))
 
     result = []
+    reported_twins: set[str] = set()
+
+    def report_twins(key: str) -> bool:
+        candidates = slots.get(key, [])
+        if len({item.timer_id for item in candidates}) < 2:
+            return False
+        if key not in reported_twins:
+            reported_twins.add(key)
+            result.append(f"Doppelte DVBMS-Timer für dieselbe Ausstrahlung: {describe(key)}. Bitte prüfen.")
+        return True
+
     for message in conflicts:
         if message in claims:
             timer_id = claims[message]
@@ -133,6 +144,8 @@ def format_timer_conflicts(
             if not rows:
                 continue
             timer = index.by_id(timer_id)
+            if timer and report_twins(_timer_event_key(timer)):
+                continue
             subject = label(timer) if timer else f"Timer {timer_id}: {describe(next(iter(rows)))}"
             reason = "Mehrere Einträge beanspruchen denselben Timer" if len(rows) > 1 else "Zuordnung nicht eindeutig"
             result.append(f"{subject}: {reason} ({'; '.join(map(_reference, rows))}).")
@@ -157,7 +170,10 @@ def format_timer_conflicts(
             result.append(f"{describe(key)}: {count} nicht zugeordnete DVBMS-Timer passen {target}.")
         elif message.endswith(": duplicate live timer beside the assigned one"):
             key = message.rsplit(": ", 1)[0]
-            result.append(f"{describe(key)}: Neben dem zugeordneten Timer existiert ein weiterer DVBMS-Timer.")
+            if report_twins(key):
+                continue
+            if key in slots and key not in owners:
+                result.append(f"{describe(key)}: Die Sendung ist noch als frühere Zuordnung eines anderen Timers gespeichert. Bitte prüfen.")
         elif match := re.fullmatch(r"timer is still within its airing: (.+) \(reported slot (.+)\)", message):
             movie_key, slot = match.groups()
             result.append(f"{for_movie(movie_key)}: Die Sendung läuft noch (DVBMS-Zeitfenster {slot}).")

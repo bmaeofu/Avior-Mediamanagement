@@ -580,6 +580,85 @@ def test_adjacent_broadcast_payload_is_not_an_alias_or_metadata_source(tmp_path)
     assert not registry.load_operation_payloads()[_CURRENT]["description"]
 
 
+@pytest.mark.parametrize("shift", [45, 1440])
+def test_foreign_alias_does_not_block_verified_current_owner(tmp_path, shift):
+    path = tmp_path / "registry.sqlite"
+    registry = TimerRegistry(path)
+    first = replace(timer(), stop=timer().start + timedelta(minutes=49))
+    other = replace(first, timer_id="50", guid="{other}", event_id="later", pdc="later",
+                    start=first.start + timedelta(minutes=shift), stop=first.stop + timedelta(minutes=shift))
+    later = "channel-1|later|later"
+    _add_owner(registry, _CURRENT, first)
+    _add_owner(registry, _OLD, first)
+    _add_owner(registry, later, other, [_CURRENT, _ALIAS])
+    with registry._connect() as db:
+        for key, record in ((_CURRENT, first), (later, other)):
+            payload = registry.load_operation_payloads()[key]
+            payload.update(start=(record.start + timedelta(minutes=2)).isoformat(),
+                           stop=(record.stop - timedelta(minutes=2)).isoformat())
+            if key == later:
+                payload["replace_event_key"] = _CURRENT
+            db.execute("UPDATE timer_payloads SET payload_json=? WHERE event_key=?", (json.dumps(payload), key))
+    assert registry.prune_duplicate_owners([other, first]) == 1
+    reopened = TimerRegistry(path)
+    owners = {r.event_key: r for r in reopened.load_managed_timers()}
+    assert set(owners) == {_CURRENT, later}
+    assert owners[later].event_aliases == (_ALIAS,)
+    payload = reopened.load_operation_payloads()[later]
+    assert payload["event_aliases"] == [_ALIAS] and "replace_event_key" not in payload
+    assert reopened.prune_duplicate_owners([first, other]) == 0
+
+
+@pytest.mark.parametrize("source,expected", [("API", True), ("Manual", False)])
+def test_unique_payload_only_airing_requires_verified_api_timer(tmp_path, source, expected):
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    later = replace(timer(), timer_id="50", guid="{other}", event_id="next", pdc="next",
+                    start=timer().start + timedelta(days=1), stop=timer().stop + timedelta(days=1))
+    _add_owner(registry, "channel-1|next|next", later, [_CURRENT])
+    original = replace(timer(), source=source)
+    payload = dict(movie_key="allesgelogen", channel_id=original.channel_id, event_id=original.event_id,
+                   pdc=original.pdc, title=original.title, start=original.start.isoformat(),
+                   stop=original.stop.isoformat())
+    with registry._connect() as db:
+        db.execute("INSERT INTO timer_payloads VALUES (?, ?, ?)", (_CURRENT, json.dumps(payload), "2026-10-21"))
+    registry.prune_duplicate_owners([later, original])
+    assert bool(registry.reclaim_ownership([later, original])) == expected
+    assert (_CURRENT in registry.load_operation_payloads()["channel-1|next|next"]["event_aliases"]) != expected
+
+
+def test_shared_inactive_alias_is_not_a_live_claim(tmp_path):
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    later = replace(timer(), timer_id="50", guid="{other}", event_id="next", pdc="next",
+                    start=timer().start + timedelta(days=1), stop=timer().stop + timedelta(days=1))
+    _add_owner(registry, _CURRENT, timer(), [_ALIAS])
+    _add_owner(registry, _OLD, timer())
+    _add_owner(registry, "channel-1|next|next", later, [_ALIAS])
+    assert registry.prune_duplicate_owners([timer(), later]) == 1
+    assert all(_ALIAS in owner.event_aliases for owner in registry.load_managed_timers())
+
+
+@pytest.mark.parametrize("problem", ["overlap", "pending", "wrong_guid", "live_twin"])
+def test_unproven_alias_is_not_removed(tmp_path, problem):
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    later = replace(timer(), timer_id="50", guid="{other}", event_id="next", pdc="next",
+                    start=timer().start + timedelta(days=1), stop=timer().stop + timedelta(days=1))
+    if problem == "overlap":
+        later = replace(later, start=timer().start + timedelta(minutes=30))
+    _add_owner(registry, _CURRENT, timer())
+    _add_owner(registry, _OLD, timer())
+    _add_owner(registry, "channel-1|next|next", later, [_CURRENT])
+    live = [timer(), later]
+    if problem == "pending":
+        registry.record_pending(TimerOperation("pending", _CURRENT, "allesgelogen", "edit", "{}"))
+    elif problem == "wrong_guid":
+        live[1] = replace(later, guid="{changed}")
+    elif problem == "live_twin":
+        live.append(replace(timer(), timer_id="51", guid="{double}"))
+    before = registry.load_managed_timers(), registry.load_operation_payloads()
+    assert registry.prune_duplicate_owners(live) == 0
+    assert (registry.load_managed_timers(), registry.load_operation_payloads()) == before
+
+
 def test_duplicate_owners_keep_missing_reason_and_epg_details(tmp_path):
     registry = TimerRegistry(tmp_path / "registry.sqlite")
     _add_owner(registry, _CURRENT, timer())

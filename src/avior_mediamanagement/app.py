@@ -1794,10 +1794,14 @@ class TimerApplication:
                 started = time.perf_counter()
                 report = ReconcileReport()
             if report.conflicts or ownership_conflicts:
+                # A normal reconciliation may already have removed an API twin.
+                conflict_timers = timers
+                if commit and ownership_conflicts and (report.deleted or report.edited or report.added):
+                    conflict_timers = await self.client.get_timers()
                 messages = format_timer_conflicts(
                     report.conflicts + ownership_conflicts,
                     self.registry,
-                    timers,
+                    conflict_timers,
                     stored,
                     {channel.channel_id: channel.name for channel in (*config.channels, *live_channels)},
                 )

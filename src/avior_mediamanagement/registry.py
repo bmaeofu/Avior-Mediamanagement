@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -452,8 +453,6 @@ class TimerRegistry:
             for row in rows:
                 if row["timer_id"]:
                     groups.setdefault(row["timer_id"], []).append(row)
-            if not any(len(group) > 1 for group in groups.values()):
-                return 0
 
             # Check all claims against the original snapshot, including other
             # registry groups and edits still awaiting confirmation.
@@ -482,23 +481,69 @@ class TimerRegistry:
                 return 0
 
             snapshot = [(timer, _slot_key(timer), timer_signature(timer)) for timer in timers]
-            live_slots = {slot for _, slot, _ in snapshot}
-            removed = 0
-            for timer_id, group in groups.items():
-                if len(group) < 2 or timer_id in pending_ids:
+            live_slots = Counter(slot for _, slot, _ in snapshot)
+            live_ids = Counter(timer.timer_id for timer in timers)
+            live_guids = Counter(timer.guid for timer in timers)
+            verified: dict[str, TimerRecord] = {}
+            current: dict[str, TimerRecord] = {}
+            owner_keys = set(aliases)
+            referenced = {alias for history in aliases.values() for alias in history}
+            for timer, key, signature in snapshot:
+                group = groups.get(timer.timer_id)
+                if (
+                    not timer.guid or not (timer.event_id or timer.pdc)
+                    or live_ids[timer.timer_id] != 1 or live_guids[timer.guid] != 1
+                    or timer.timer_id in pending_ids or timer.guid in pending_guids or key in pending_keys
+                ):
                     continue
-                matches = [item for item in snapshot if item[0].timer_id == timer_id]
-                if len(matches) != 1:
+                if not group:
+                    # An original add/edit payload is the registry's existing
+                    # recovery proof when the owner row itself has disappeared.
+                    if (
+                        key in referenced and key not in owner_keys and live_slots[key] == 1
+                        and (timer.source or "").casefold() == "api"
+                        and _payload_matches_airing(connection, key, timer)
+                    ):
+                        current[key] = timer
                     continue
-                live, key, signature = matches[0]
-                if not live.guid or live.guid in pending_guids or not (live.event_id or live.pdc):
+                if any(row["event_key"] in pending_keys for row in group):
                     continue
                 keep = next((row for row in group if row["event_key"] == key), None)
-                if keep is None or not _verified_duplicate_group(group, keep, live, signature):
+                # A lone row may retain a retired key after an EPG edit.
+                # Only the exact stored signature can establish that side.
+                if keep is None and len(group) == 1 and group[0]["timer_signature"] == signature:
+                    keep = group[0]
+                if keep is not None and _verified_duplicate_group(group, keep, timer, signature):
+                    verified[timer.timer_id] = timer
+                    if keep["event_key"] == key and live_slots[key] == 1:
+                        current[key] = timer
+            for tid, timer in verified.items():
+                if live_slots[_slot_key(timer)] != 1:
                     continue
+                for row in groups[tid]:
+                    owner_key = row["event_key"]
+                    stale = set()
+                    for alias in aliases[owner_key]:
+                        other = current.get(alias)
+                        if other is None or other is timer or alias == owner_key:
+                            continue
+                        if _distinct_broadcasts(connection, timer, other):
+                            stale.add(alias)
+                    if stale:
+                        history = [k for k in aliases[owner_key] if k not in stale]
+                        if _save_aliases(connection, owner_key, history, stale):
+                            aliases[owner_key] = history
+            retired = []
+            for timer_id, live in verified.items():
+                group = groups[timer_id]
+                key = _slot_key(live)
+                if len(group) < 2 or live_slots[key] != 1:
+                    continue
+                keep = next(row for row in group if row["event_key"] == key)
+                signature = timer_signature(live)
                 stored_keys = {row["event_key"] for row in group}
                 keys = stored_keys.union(*(aliases[k] for k in stored_keys))
-                if keys & pending_keys or (stored_keys - {key}) & live_slots:
+                if keys & pending_keys or (stored_keys - {key}) & live_slots.keys():
                     continue
                 # A retired alias may be a demonstrably separate episode. Do
                 # not let it block the repair or attach it to the survivor.
@@ -507,6 +552,9 @@ class TimerRegistry:
                 except (TypeError, ValueError):
                     continue
                 keys.difference_update(unrelated)
+                # A historical name shared by two independently verified
+                # owners is not a competing live claim. Keep the history.
+                active_keys = {k for k in keys if k in live_slots or k in owner_keys}
                 signatures = {row["timer_signature"] for row in group} | {signature}
                 if any(
                     other is not live and (
@@ -518,7 +566,9 @@ class TimerRegistry:
                 if any(
                     row["timer_id"] != timer_id and (
                         row["timer_guid"] == live.guid or row["event_key"] in keys
-                        or not keys.isdisjoint(aliases[row["event_key"]])
+                        or not (active_keys if row["timer_id"] in verified else keys).isdisjoint(
+                            aliases[row["event_key"]]
+                        )
                         or row["timer_signature"] in signatures
                     )
                     for row in rows
@@ -542,13 +592,13 @@ class TimerRegistry:
                     "UPDATE managed_timers SET event_aliases=?, timer_signature=?, updated_at=? "
                     "WHERE event_key=?", (json.dumps(history), signature, now, key),
                 )
-                for row in group:
-                    if row["event_key"] != key:
-                        params = (row["event_key"],)
-                        connection.execute("DELETE FROM managed_timers WHERE event_key=?", params)
-                        connection.execute("DELETE FROM timer_payloads WHERE event_key=?", params)
-                        removed += 1
-        return removed
+                retired.extend((slot,) for slot in stored_keys if slot != key)
+            # Other groups may still need these EPG windows to prove that
+            # their historical aliases are unrelated. Delete only at the end.
+            if retired:
+                connection.executemany("DELETE FROM managed_timers WHERE event_key=?", retired)
+                connection.executemany("DELETE FROM timer_payloads WHERE event_key=?", retired)
+        return len(retired)
 
     def load_operation_payloads(self) -> dict[str, dict[str, object]]:
         """Newest committed add/edit payload per event key.
@@ -772,6 +822,77 @@ def _verified_duplicate_group(
                 return False
         except (TypeError, ValueError):
             return False
+    return True
+
+
+def _payload_matches_airing(connection: sqlite3.Connection, key: str, timer: TimerRecord) -> bool:
+    row = connection.execute("SELECT payload_json FROM timer_payloads WHERE event_key=?", (key,)).fetchone()
+    if row is None:
+        return False
+    try:
+        payload = json.loads(row["payload_json"])
+        return (
+            isinstance(payload, dict) and bool(payload.get("movie_key"))
+            and payload.get("channel_id") == timer.channel_id
+            and payload.get("event_id") == timer.event_id and payload.get("pdc") == timer.pdc
+            and isinstance(payload.get("title"), str) and bool(timer.title)
+            and normalize_title(payload["title"]) == normalize_title(timer.title)
+            and timer.start <= datetime.fromisoformat(payload["start"])
+            < datetime.fromisoformat(payload["stop"]) <= timer.stop
+        )
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+def _distinct_broadcasts(connection: sqlite3.Connection, first: TimerRecord, second: TimerRecord) -> bool:
+    """Padding can overlap on adjacent episodes; trust only EPG windows inside both timers."""
+    try:
+        if first.stop <= second.start or second.stop <= first.start:
+            return True
+        windows = []
+        for timer in (first, second):
+            saved = connection.execute(
+                "SELECT payload_json FROM timer_payloads WHERE event_key=?", (_slot_key(timer),)
+            ).fetchone()
+            if saved is None:
+                return False
+            payload = json.loads(saved["payload_json"])
+            start = datetime.fromisoformat(payload["start"])
+            stop = datetime.fromisoformat(payload["stop"])
+            if not timer.start <= start < stop <= timer.stop:
+                return False
+            windows.append((start, stop))
+        return windows[0][1] <= windows[1][0] or windows[1][1] <= windows[0][0]
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _save_aliases(
+    connection: sqlite3.Connection, key: str, history: list[str], stale: set[str]
+) -> bool:
+    """Recovery must not reintroduce a stale alias via the saved edit payload."""
+    saved = connection.execute(
+        "SELECT payload_json FROM timer_payloads WHERE event_key=?", (key,)
+    ).fetchone()
+    now = datetime.now(timezone.utc).isoformat()
+    if saved is not None:
+        try:
+            payload = json.loads(saved["payload_json"])
+            if not isinstance(payload, dict):
+                return False
+            if payload.get("replace_event_key") in stale:
+                payload.pop("replace_event_key")
+        except (TypeError, ValueError):
+            return False
+        payload["event_aliases"] = history
+        connection.execute(
+            "UPDATE timer_payloads SET payload_json=?, updated_at=? WHERE event_key=?",
+            (json.dumps(payload), now, key),
+        )
+    connection.execute(
+        "UPDATE managed_timers SET event_aliases=?, updated_at=? WHERE event_key=?",
+        (json.dumps(history), now, key),
+    )
     return True
 
 

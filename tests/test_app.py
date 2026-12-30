@@ -3399,6 +3399,31 @@ def test_preview_preserves_timer_owners_and_explains_claims_in_status_and_histor
         assert detail in message
 
 
+def test_real_timer_twins_are_reported_once_with_both_ids(tmp_path):
+    from avior_mediamanagement.timer_conflicts import format_timer_conflicts
+    from avior_mediamanagement.registry import TimerRegistry
+
+    registry = TimerRegistry(tmp_path / "registry.sqlite")
+    event = FakeDvbms().event
+    timer = TimerRecord("414848", "{first}", event.channel_id, event.event_id, event.pdc,
+                        event.start, event.stop, "ZDFzeit", "API", False)
+    twin = replace(timer, timer_id="414849", guid="{second}")
+    key = "channel-1|event-1|pdc-1"
+    old = "channel-1|old|old"
+    for slot in (key, old):
+        registry.record_pending(TimerOperation(slot, slot, "zdfzeit", "add", '{"movie_key":"zdfzeit"}'))
+        registry.commit_operation(slot, timer)
+    assert registry.prune_duplicate_owners([timer, twin]) == 0
+    conflicts = [f"ambiguous timer ownership for {slot}" for slot in (key, old)]
+    registry.reclaim_ownership([timer, twin], conflicts)
+    message, = format_timer_conflicts(conflicts, registry, [timer, twin], [event], {event.channel_id: "ZDF"})
+    assert all(text in message for text in ("Doppelte DVBMS-Timer", "414848", "414849", "ZDFzeit", "ZDF"))
+    assert len(registry.load_managed_timers()) == 2
+    assert not format_timer_conflicts(
+        [f"{key}: duplicate live timer beside the assigned one"], registry, [timer], [event], {}
+    )
+
+
 def test_timer_conflicts_distinguish_candidates_planned_airings_and_reclaim(tmp_path: Path) -> None:
     from avior_mediamanagement.timer_conflicts import format_timer_conflicts
     from avior_mediamanagement.registry import TimerRegistry
@@ -3433,12 +3458,11 @@ def test_timer_conflicts_distinguish_candidates_planned_airings_and_reclaim(tmp_
         raw, registry, [timer, replace(timer, timer_id="52", guid="{second}")],
         [event], {event.channel_id: dvbms.channel.name},
     )
-    candidates, planned, claims, orphan, duplicate, payload_match, added, edited, unknown = messages
+    candidates, planned, duplicate, orphan, payload_match, added, edited, unknown = messages
     assert "Mehrere DVBMS-Timer" in candidates and "51" in candidates and "52" in candidates
     assert "geplante Ausstrahlungen" in planned and event.title in planned and "51" in planned
-    assert "Mehrere Einträge" in claims and "old-pdc" in claims and "pdc-1" in claims
     assert "Alter Titel" in orphan and "02.03.2026 18:45" in orphan and "2" in orphan
-    assert "weiterer" in duplicate and "Live-Titel" in duplicate
+    assert "Doppelte DVBMS-Timer" in duplicate and "Live-Titel" in duplicate
     assert "2" in payload_match and "gespeicherten" in payload_match
     assert event.title in added and "nicht bestätigt" in added
     assert event.title in edited and "aktualisieren" in edited
