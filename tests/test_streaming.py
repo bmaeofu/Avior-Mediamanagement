@@ -67,7 +67,7 @@ async def issue(web, path: Path) -> str:
     return grant["url"]
 
 
-@pytest.mark.parametrize("role", [ROLE_ADMIN, ROLE_TI])
+@pytest.mark.parametrize("role", [ROLE_ADMIN, ROLE_TI, ROLE_RO])
 def test_player_can_probe_and_seek_without_a_cookie(playback, role):
     app, movie, _ = playback
 
@@ -119,18 +119,18 @@ def test_only_exact_player_requests_bypass_login(playback):
     run(app, scenario)
 
 
-@pytest.mark.parametrize(("role", "mode"), [(ROLE_RO, "http"), (ROLE_TI, "smb")])
-def test_only_http_accounts_with_library_access_can_issue_grants(playback, role, mode):
+@pytest.mark.parametrize("role", [ROLE_RO, ROLE_TI])
+def test_only_http_accounts_can_issue_grants(playback, role):
     app, movie, _ = playback
 
     async def scenario(web):
-        await login(app, web, role, mode)
+        await login(app, web, role, "smb")
         assert (await web.post(TOKEN, json={"path": movie.as_posix()})).status_code == 403
 
     run(app, scenario)
 
 
-@pytest.mark.parametrize("change", ["role", "mode", "deleted", "auth_disabled"])
+@pytest.mark.parametrize("change", ["mode", "deleted", "auth_disabled"])
 def test_player_rechecks_access_after_issue(playback, change):
     app, movie, _ = playback
 
@@ -138,9 +138,7 @@ def test_player_rechecks_access_after_issue(playback, change):
         await login(app, web)
         url = await issue(web, movie)
         web.cookies.clear()
-        if change == "role":
-            app.state.users.set_role(ROLE_TI, ROLE_RO)
-        elif change == "mode":
+        if change == "mode":
             app.state.users.set_play_mode(ROLE_TI, "smb")
         elif change == "deleted":
             app.state.users.delete(ROLE_TI)
@@ -148,6 +146,25 @@ def test_player_rechecks_access_after_issue(playback, change):
             app.state.auth.require_auth = False
             assert (await web.post(TOKEN, json={"path": movie.as_posix()})).status_code == 403
         assert (await web.get(url)).status_code == 403
+
+    run(app, scenario)
+
+
+def test_read_only_account_can_read_but_not_change_the_library(playback):
+    app, movie, _ = playback
+
+    async def scenario(web):
+        await login(app, web, ROLE_RO)
+        assert (await web.get("/api/library")).status_code == 200
+        path = movie.as_posix()
+        for url, body in [
+            ("/api/library/marks", {"path": path, "watched": True}),
+            ("/api/library/marks/detail", {"path": path}),
+            ("/api/library/move", {"sources": [path], "target_directory": "/x"}),
+            ("/api/library/rescan", {}),
+        ]:
+            assert (await web.post(url, json=body)).status_code == 403, url
+        assert (await web.get("/api/library/scrape-discrepancies")).status_code == 403
 
     run(app, scenario)
 

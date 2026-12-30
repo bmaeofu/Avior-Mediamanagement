@@ -48,7 +48,7 @@ The service defines three roles. The server enforces permissions on every endpoi
 | `user_ti` | Overview, Chat, Mediathek, Timer planning, Timers, Filmdatenbank |
 | `user_ro` | Overview, Chat, Mediathek |
 
-Inside a tab, the GUI also hides what the server refuses: **Run full cycle** in the header appears for `admin` only, and `user_ro` sees the Overview without its search card, because that role may not read `/api/library`. Chat answers offer `user_ro` no jump into that search.
+Inside a tab, the GUI also hides what the server refuses: **Run full cycle** in the header appears for `admin` only. In the Overview, `user_ro` can search the library, recording drive and timers, read descriptions and play recordings with the account's playback mode and daily window. It gets no marks, move, exclude, series or AI search controls, and no **Play** in the timer results. Chat answers offer `user_ro` no jump into that search.
 
 ### Navigation and header
 
@@ -886,7 +886,7 @@ Only administrators can change an account's Media Library playback mode in **Acc
 
 Windows uses MPC-HC via `dvbplayweb://`; Android uses a VLC intent. The server sends the original MKV, MP4 or TS file without remuxing or transcoding. All embedded audio tracks, subtitles and chapters remain intact. Codec support, including AV1, depends on the player. HTTP byte ranges let the player seek without downloading the whole file. There is no automatic SMB fallback. Media analysis still uses the installed FFmpeg tools.
 
-An authenticated administrator or timer planner with HTTP enabled can request playback via `POST /api/library/stream-token` for a current indexed or pending recording. The relative URL uses the browser's origin, not the DVBMS address. It ends with the original filename so players can display it instead of the access token. The server checks that the name matches the authorized recording. Treat the full URL as a secret. Only `HEAD` and `GET` on the exact stream URL are cookie-free.
+Any authenticated account with HTTP enabled, including `user_ro`, can request playback via `POST /api/library/stream-token` for a current indexed or pending recording. The relative URL uses the browser's origin, not the DVBMS address. It ends with the original filename so players can display it instead of the access token. The server checks that the name matches the authorized recording. Treat the full URL as a secret. Only `HEAD` and `GET` on the exact stream URL are cookie-free.
 
 Each click on **Play** creates a unique URL. Set `playback.stream_max_hours` in `config.yaml` to a positive whole number of hours (default: `24`). The limit applies to new URLs from the moment they are issued. Seeking and reconnecting never extend it. Expiration blocks further requests without interrupting an ongoing transfer.
 

@@ -63,8 +63,8 @@ const activeFilters = computed(() => {
 });
 
 const isAdmin = computed(() => core.session.value?.role === "admin");
-// The server refuses /api/library to user_ro, so the search is not offered.
-const canSearchLibrary = computed(() => core.session.value?.role !== "user_ro");
+// user_ro may search and play; the server refuses it every change and AI search here.
+const canChange = computed(() => core.session.value?.role !== "user_ro");
 const canOpenMovieDb = computed(() =>
   core.visibleTabs.value.some((tab) => tab.value === "movie-db"),
 );
@@ -299,7 +299,7 @@ const globalPageSizes: number[] = [...overview.GLOBAL_PAGE_SIZES];
 const globalGenres: string[] = [...overview.globalGenres];
 
 onMounted(() => {
-  if (canSearchLibrary.value) void overview.loadQualityFacets();
+  void overview.loadQualityFacets();
 });
 
 function onGlobalLimitChange(value: number): void {
@@ -368,14 +368,14 @@ function onMediathekSort(field: string): void {
       </div>
     </v-alert>
 
-    <v-card v-if="canSearchLibrary" class="content-card" elevation="0">
+    <v-card class="content-card" elevation="0">
       <SectionHeader
         :level="3"
         :title="t('Library, recording drive and timers')"
         :eyebrow="t('Search everywhere')"
       />
 
-      <AiSearch view="overview" :apply="overview.openWithPreset" />
+      <AiSearch v-if="canChange" view="overview" :apply="overview.openWithPreset" />
       <FilterBar class="global-filters" :active="activeFilters">
         <v-text-field
           :model-value="overview.globalQuery.value"
@@ -704,6 +704,7 @@ function onMediathekSort(field: string): void {
                     {{ t("Desc") }}
                   </RowActionBtn>
                   <RowActionBtn
+                    v-if="canChange"
                     tone="neutral"
                     icon="mdi-star-outline"
                     :disabled="!selectedLibraryRow"
@@ -715,6 +716,7 @@ function onMediathekSort(field: string): void {
                     {{ t("Marks") }}
                   </RowActionBtn>
                   <RowActionBtn
+                    v-if="canChange"
                     tone="neutral"
                     icon="mdi-folder-move-outline"
                     :disabled="!isAdmin || !selectedLibraryRow"
@@ -734,7 +736,7 @@ function onMediathekSort(field: string): void {
                     {{ t("Move") }}
                   </RowActionBtn>
                   <RowActionBtn
-                    v-if="selectedLibraryRow?.series_name"
+                    v-if="canChange && selectedLibraryRow?.series_name"
                     tone="neutral"
                     icon="mdi-playlist-play"
                     :title="selectedLibraryRow.series_name"
@@ -928,6 +930,7 @@ function onMediathekSort(field: string): void {
                     {{ t("Desc") }}
                   </RowActionBtn>
                   <RowActionBtn
+                    v-if="canChange"
                     tone="neutral"
                     icon="mdi-star-outline"
                     :disabled="!selectedRecordingRow"
@@ -1082,6 +1085,7 @@ function onMediathekSort(field: string): void {
               <template #actions>
                 <div class="table-header-actions">
                   <RowActionBtn
+                    v-if="canChange"
                     tone="primary"
                     icon="mdi-play"
                     :disabled="!selectedTimerRow || !(selectedTimerRow.play ?? []).length"
@@ -1133,6 +1137,7 @@ function onMediathekSort(field: string): void {
                     {{ t("Files") }}
                   </RowActionBtn>
                   <RowActionBtn
+                    v-if="canChange"
                     tone="error"
                     icon="mdi-minus-circle-outline"
                     :disabled="!selectedTimerRow"

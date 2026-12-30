@@ -5962,7 +5962,7 @@ def create_app(
 
 
     def authorize_stream(user: User | None, *, starting: bool) -> User:
-        if not auth.require_auth or user is None or user.role not in {ROLE_ADMIN, ROLE_TI} or (
+        if not auth.require_auth or user is None or user.role not in {ROLE_ADMIN, ROLE_TI, ROLE_RO} or (
             user.play_mode != "http" or user.must_change_password or auth.is_password_expired(user)
         ):
             raise HTTPException(status_code=403, detail="HTTP-Wiedergabe nicht erlaubt")

@@ -60,6 +60,9 @@ ACCESS: dict[str, dict[str, frozenset[str]]] = {
         # Configuration is readable for every role; editing requires an admin.
         "/api/config": frozenset({"GET"}),
         "/api/channels": frozenset({"GET"}),
+        # Search and play recordings; marks and every other change stay closed.
+        "/api/library": frozenset({"GET"}),
+        "/api/library/stream-token": frozenset({"POST"}),
         "/api/timers": frozenset({"GET"}),
         "/api/log": frozenset({"GET"}),
         "/api/chat": frozenset({"POST"}),

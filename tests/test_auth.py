@@ -148,7 +148,7 @@ def test_changing_the_own_password_clears_the_flag(tmp_path: Path) -> None:
     assert status.status_code == 200
 
 
-def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path) -> None:
+def test_the_read_only_role_reaches_the_overview_with_its_library_search(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     store: UserStore = app.state.users
     store.create("leser", "leser-passwort-1", ROLE_RO, must_change_password=False)
@@ -165,9 +165,8 @@ def test_the_read_only_role_reaches_the_overview_and_nothing_else(tmp_path: Path
     status, library, timers, config, decisions = run(app, scenario)
 
     assert status.status_code == 200
-    # The media library is not part of the read-only menu, so its data is
-    # refused as well.
-    assert library.status_code == 403
+    # The overview searches the library and plays recordings for every role.
+    assert library.status_code == 200
     assert timers.status_code == 200
     # Reading the configuration is allowed for every role; the passwords are not
     # in that answer.
