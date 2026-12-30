@@ -227,4 +227,11 @@ function onClick(event: MouseEvent): void {
   opacity: 0.56;
   cursor: not-allowed;
 }
+
+@media (max-width: 640px) {
+  .row-action-btn {
+    height: auto;
+    min-height: 44px;
+  }
+}
 </style>

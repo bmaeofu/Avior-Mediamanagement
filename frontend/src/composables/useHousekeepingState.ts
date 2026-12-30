@@ -290,7 +290,11 @@ export function useHousekeepingState(deps: UseHousekeepingStateDeps) {
     }
   }
 
+  /** Sub-tab of the Maintenance page; kept here so the address can restore it. */
+  const maintenanceSection = ref<"discrepancies" | "clean">("discrepancies");
+
   return {
+    maintenanceSection,
     poolReports,
     poolScanned,
     poolConfigured,

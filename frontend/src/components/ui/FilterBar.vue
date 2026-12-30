@@ -199,7 +199,7 @@ const hiddenActive = computed(() => props.active.some((filter) => filter.more));
 
   .filter-bar :deep(.v-btn),
   .filter-bar :deep(.filter-action) {
-    min-height: 36px;
+    min-height: 44px;
   }
 
   .filter-bar--closed > :deep(:not(.filter-wide, .filter-more-btn, .filter-actions)) {
@@ -220,7 +220,7 @@ const hiddenActive = computed(() => props.active.some((filter) => filter.more));
   }
 
   .filter-chip {
-    min-height: 34px;
+    min-height: 44px;
   }
 }
 </style>

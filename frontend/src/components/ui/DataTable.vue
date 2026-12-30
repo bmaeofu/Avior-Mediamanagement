@@ -255,15 +255,17 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
         <thead>
           <tr>
             <th v-if="selectable" class="dt-col-select">
-              <input
-                type="checkbox"
-                class="dt-checkbox"
-                :checked="allVisibleSelected"
-                :indeterminate="someVisibleSelected"
-                :disabled="!displayedRows.length"
-                :aria-label="t('Select all')"
-                @change="onToggleAll"
-              />
+              <label class="dt-check">
+                <input
+                  type="checkbox"
+                  class="dt-checkbox"
+                  :checked="allVisibleSelected"
+                  :indeterminate="someVisibleSelected"
+                  :disabled="!displayedRows.length"
+                  :aria-label="t('Select all')"
+                  @change="onToggleAll"
+                />
+              </label>
             </th>
 
             <th
@@ -328,13 +330,15 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
               @keydown="onRowKeydown(row, $event)"
             >
               <td v-if="selectable" class="dt-col-select">
-                <input
-                  type="checkbox"
-                  class="dt-checkbox"
-                  :checked="selectedSet.has(keyOf(row, index))"
-                  :aria-label="t('Select')"
-                  @change="onToggleRow(keyOf(row, index), row, $event)"
-                />
+                <label class="dt-check">
+                  <input
+                    type="checkbox"
+                    class="dt-checkbox"
+                    :checked="selectedSet.has(keyOf(row, index))"
+                    :aria-label="t('Select')"
+                    @change="onToggleRow(keyOf(row, index), row, $event)"
+                  />
+                </label>
               </td>
 
               <td

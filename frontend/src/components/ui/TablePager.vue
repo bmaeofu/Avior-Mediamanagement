@@ -191,8 +191,7 @@ function onSizeChange(event: Event): void {
 
   .pager-btn,
   .pager-select {
-    height: 34px;
-    min-height: 34px;
+    height: 44px;
   }
 }
 </style>

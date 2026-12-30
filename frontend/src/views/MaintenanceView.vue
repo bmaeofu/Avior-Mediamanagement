@@ -27,11 +27,9 @@ import HousekeepingView from "./HousekeepingView.vue";
 import SectionHeader from "../components/ui/SectionHeader.vue";
 import SubTabs from "../components/ui/SubTabs.vue";
 
-const { core, dialogs } = useAppState();
+const { core, dialogs, housekeeping } = useAppState();
 
-type MaintenanceSection = "discrepancies" | "clean";
-
-const section = ref<MaintenanceSection>("discrepancies");
+const section = housekeeping.maintenanceSection;
 const sectionTabs = computed(() => [
   { value: "discrepancies" as const, label: t("Scrape Discrepancies") },
   { value: "clean" as const, label: t("Clean recording drive") },

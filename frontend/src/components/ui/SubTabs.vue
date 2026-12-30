@@ -39,6 +39,28 @@ const emit = defineEmits<{
 
 .subtab-bar .segmented {
   max-width: 100%;
-  overflow-x: auto;
+}
+
+@media (max-width: 640px) {
+  .subtab-bar,
+  .subtab-bar .segmented {
+    width: 100%;
+  }
+
+  /* Below the title line, so the info button stays beside the title. */
+  .subtab-bar {
+    order: 1;
+  }
+
+  .subtab-bar .segmented {
+    border-radius: var(--radius-md);
+  }
+
+  .subtab-bar .segmented-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding-inline: 8px;
+    white-space: normal;
+  }
 }
 </style>

@@ -56,7 +56,7 @@ The sidebar groups the tabs: Overview | Media (Media Library, Mediathek, Film da
 
 The header stays visible while scrolling. The running commit and Shared Library version appear next to **Avior Mediamanagement** when space permits. Both are also available in the account menu on narrow screens. Click the short commit hash to open it on GitHub when the full commit is known. One field summarizes the connections: "All connected", or the first service that needs attention, errors before warnings. A click lists DVBMS, Avior DB, the last reconciliation, and the sidecar cache; a pending cache does not count as a fault. The account menu also holds language, appearance, the playback target (when more than one exists), and sign-out.
 
-The address names the active tab (`#timers`), so a reload stays on it and the browser's Back button returns to the previous one. A tab the role may not open falls back to the Overview, and unsaved configuration changes still ask before leaving. Mediathek and Maintenance keep their filters when you switch tabs; a page reload clears them.
+The address names the active tab and its sub-tab (`#timers`, `#timers/caps`), so a reload stays there and the browser's Back button returns to the previous tab; switching only the sub-tab adds no history entry. A tab the role may not open falls back to the Overview, and unsaved configuration changes still ask before leaving. Mediathek and Maintenance keep their filters when you switch tabs; a page reload clears them.
 
 ### Media Library tables
 
@@ -531,7 +531,7 @@ Each timer row displays the filename Avior-Go will write and, once a matching re
 
 The timer overview shows the stored timer start in its Timer start column and an audio layout in Audio (`5.1`, `5.0`, or `2.0`). The cell tooltip names the source of each value: the airing's EPG tags when present (3.8% of the snapshot; Das Erste 15%, arte 0%), otherwise an existing library copy of the work, otherwise other episodes of the same series, and otherwise stereo labeled as assumed. The State column is displayed only in search results, which also list completed timers; the main timer list shows open timers only and marks an active capture with an "Aufnahme" chip next to its title. The Reason column shows the current plan's verdict for that airing, falling back to the creation journal text only after the airing leaves the EPG snapshot. Every data column sorts ascending on the first click and descending on the second, with missing values sorted last in ascending order.
 
-Sub-tabs (Media Library, Timer planning, Timers, Maintenance) sit beside the page title, which names the tab and stays the same in every sub-tab. Each count appears once, beside the table it describes. An empty cell shows `-`, and a nonzero error count is red in every list.
+Sub-tabs (Media Library, Timer planning, Timers, Maintenance) sit beside the page title, which names the tab and stays the same in every sub-tab. On phones (up to 640 px) they use the full width and wrap their labels, and buttons, sub-tabs, sort headings, and row checkboxes are at least 44 px high for touch. Closing a dialog returns the keyboard focus to the control that opened it. Each count appears once, beside the table it describes. An empty cell shows `-`, and a nonzero error count is red in every list.
 
 **Remove duplicate timers** asks for confirmation and applies the same checks as automatic duplicate removal. Review unverified pairs in DVBViewer before removing a timer manually.
 

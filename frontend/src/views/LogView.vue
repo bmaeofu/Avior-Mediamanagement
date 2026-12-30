@@ -20,7 +20,7 @@ import { useAppState } from "../composables/useAppState";
 import { t, tServer } from "../i18n";
 
 const { core, log } = useAppState();
-const section = ref<"log" | "models">("log");
+const section = log.logSection;
 const sections = computed(() => [
   { value: "log" as const, label: t("Log") },
   { value: "models" as const, label: t("Model diagnostics") },

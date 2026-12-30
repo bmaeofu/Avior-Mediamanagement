@@ -14,6 +14,7 @@ import { useMarks } from "./useMarks";
 import { useOverviewState } from "./useOverviewState";
 import { usePlanningState } from "./usePlanningState";
 import { useSharedDialogs } from "./useSharedDialogs";
+import { useDialogFocusReturn } from "./useDialogFocusReturn";
 import { useTabRoute } from "./useTabRoute";
 import { useTimersState } from "./useTimersState";
 
@@ -252,7 +253,15 @@ export function provideAppState(): AppState {
     activeTab: state.core.activeTab,
     visibleTabs: state.core.visibleTabs,
     session: state.core.session,
+    sections: {
+      library: { current: state.library.librarySection, values: ["all", "series", "series-episodes"] },
+      decisions: { current: state.planning.planSection, values: ["decisions", "includes", "exclusions"] },
+      timers: { current: state.timers.timerList, values: ["managed", "external", "caps"] },
+      maintenance: { current: state.housekeeping.maintenanceSection, values: ["discrepancies", "clean"] },
+      log: { current: state.log.logSection, values: ["log", "models"] },
+    },
   });
+  useDialogFocusReturn();
   state.setOnHydrated(route.start);
 
   // Keep Vuetify locale synchronized with i18n locale

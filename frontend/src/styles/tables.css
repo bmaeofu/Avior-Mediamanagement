@@ -432,6 +432,15 @@ th.dt-align-center,
   flex: 1;
 }
 
+/* A stacked row has no left cell edge, so the marker belongs to the row. */
+.dt-root[data-fit="3"] .dt-table tbody tr.dt-row-active {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.dt-root[data-fit="3"] .dt-table tbody tr.dt-row-active td:first-child {
+  box-shadow: none;
+}
+
 /* Compact 40px selection checkbox column (never sortable per AGENTS.md) */
 .dt-col-select {
   width: 44px;
@@ -445,6 +454,13 @@ th.dt-align-center,
 .table-card .dt-table tbody td.dt-col-select:first-child {
   padding-left: 16px !important;
   padding-right: 8px !important;
+}
+
+.dt-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
 .dt-checkbox {
@@ -586,5 +602,51 @@ th.dt-align-center,
   .table-card .dt-table tbody td:last-child,
   .table-card .data-table tbody td:last-child {
     padding-right: 14px;
+  }
+
+  /* Comfortable touch targets */
+  .dt-sort-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .dt-root[data-fit="3"] .dt-table thead tr {
+    padding-block: 0;
+    row-gap: 0;
+  }
+
+  .dt-root[data-fit="3"] .dt-table thead th {
+    min-width: 0 !important;
+  }
+
+  .dt-filter-input {
+    min-height: 44px;
+  }
+
+  .dt-table td .imdb-stack {
+    flex-direction: row;
+  }
+
+  .table-card .dt-table :is(th, td).dt-col-select:first-child {
+    padding: 0 !important;
+  }
+
+  .dt-check {
+    width: 44px;
+    height: 44px;
+  }
+
+  .dt-checkbox {
+    width: 22px;
+    height: 22px;
+  }
+
+  .dt-table td a:has(> .v-icon) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    margin-block: -10px;
   }
 }

@@ -22,6 +22,8 @@ export interface UseLogStateDeps {
 export function useLogState(deps: UseLogStateDeps) {
   const { notifications } = deps;
 
+  /** Sub-tab of the Log page; kept here so the address can restore it. */
+  const logSection = ref<"log" | "models">("log");
   const logEntries = shallowRef<LogEntry[]>([]);
   const logTotal = ref(0);
   const logCounts = ref<Record<string, number>>({ error: 0, warning: 0, info: 0 });
@@ -126,6 +128,7 @@ export function useLogState(deps: UseLogStateDeps) {
   }
 
   return {
+    logSection,
     logEntries,
     filteredLogEntries,
     logTotal,

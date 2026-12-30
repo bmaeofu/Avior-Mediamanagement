@@ -2,13 +2,21 @@ import { ref } from "vue";
 import { describe, expect, it } from "vitest";
 import { activeRange, activeValue, setFilters } from "./activeFilters";
 import { navGroupsFor, NAV_TABS } from "./useCoreData";
-import { tabFromHash } from "./useTabRoute";
+import { sectionFromHash, tabFromHash } from "./useTabRoute";
 
 describe("tab navigation", () => {
   it("reads only known tabs from the address", () => {
     expect(tabFromHash("#timers")).toBe("timers");
     expect(tabFromHash("#nope")).toBeNull();
     expect(tabFromHash("")).toBeNull();
+    expect(tabFromHash("#timers/caps")).toBe("timers");
+  });
+
+  it("reads only known sub-tabs from the address and falls back to the first", () => {
+    const values = ["managed", "external", "caps"];
+    expect(sectionFromHash("#timers/caps", values)).toBe("caps");
+    expect(sectionFromHash("#timers/nope", values)).toBe("managed");
+    expect(sectionFromHash("#timers", values)).toBe("managed");
   });
 
   it("places every tab in exactly one group and drops empty groups", () => {

@@ -313,6 +313,11 @@ button:focus-visible,
   opacity: 1;
 }
 
+/* The rule above would show the placeholder underneath a label that has not floated yet. */
+.v-field:not(.v-field--no-label, .v-field--active) input::placeholder {
+  opacity: 0 !important;
+}
+
 /* Textarea readability & monospace variants */
 .v-textarea .v-field--variant-outlined .v-field__input {
   margin-top: 12px;
@@ -1575,9 +1580,16 @@ h3 {
     width: 100%;
     justify-content: flex-end;
   }
-  .filter-bar .v-btn,
-  .filter-grid .v-btn {
-    min-height: 36px;
+  /* Comfortable touch targets */
+  .v-btn,
+  .segmented-btn {
+    min-height: 44px;
+  }
+  .v-btn--icon {
+    min-width: 44px;
+  }
+  .v-btn-group {
+    height: auto !important;
   }
 }
 

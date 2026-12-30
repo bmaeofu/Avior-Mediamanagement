@@ -512,6 +512,10 @@ function onLocaleChange(value: Locale): void {
     display: none;
   }
 
+  .segmented-btn {
+    min-height: 44px;
+  }
+
   .capsule-btn {
     min-height: 40px;
   }

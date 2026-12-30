@@ -606,6 +606,13 @@ onMounted(load);
   width: 104px;
 }
 
+@media (max-width: 640px) {
+  .role-select :deep(.v-field__input),
+  .play-window-cell input[type="time"] {
+    min-height: 44px;
+  }
+}
+
 .policy-alert {
   margin-bottom: 14px;
 }

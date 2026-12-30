@@ -1546,6 +1546,15 @@ function conditionRows(value: unknown): number {
   margin-top: 10px;
 }
 
+@media (max-width: 640px) {
+  .channel-mode-btn,
+  .channel-search-input,
+  .channel-chip,
+  .channel-show-all-btn {
+    min-height: 44px;
+  }
+}
+
 @media (max-width: 720px) {
   .config-field-grid {
     grid-template-columns: 1fr;
