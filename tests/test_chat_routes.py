@@ -5,7 +5,7 @@ import pytest
 
 from avior_mediamanagement import app as app_module
 from avior_mediamanagement.auth import ROLE_RO, ROLE_TI
-from tests.test_app import _movie_db_app, _run
+from tests.test_app import _indexed_movies, _movie_db_app, _run
 
 
 async def login(web, user):
@@ -219,5 +219,63 @@ def test_chat_paging_replays_only_owned_read_queries(tmp_path, monkeypatch):
         assert calls == [('Serie', 5, 5)]
         assert (await web.post('/api/chat/page', json={**payload, 'call_index': 1})).status_code == 403
         assert len((await web.get(f'/api/chats/{chat_id}')).json()['messages']) == 2
+
+    asyncio.run(_run(app, scenario))
+
+
+def test_chat_finds_recordings_still_on_the_recording_drive(tmp_path, monkeypatch):
+    app, _ = _movie_db_app(tmp_path, with_chat=monkeypatch)
+    service = app.state.timer_service
+    pool = tmp_path / "recording_pool"
+    pool.mkdir()
+    for stamp, day, clock in (
+        ("2026-12-27-20-13-01", "27.12.2026", "20:15:00"), ("2026-12-29-02-53-01", "29.12.2026", "02:55:00"),
+    ):
+        recording = pool / f"Tatort Dann sind wir Helden_{stamp}-Das Erste HD (AC3,deu).ts"
+        recording.write_bytes(b"recording")
+        recording.with_suffix(".txt").write_text(
+            f"[0]\nDate={day}\nTime={clock}\nDuration=01:30:00\nTitle=Tatort: Dann sind wir Helden\n"
+            "Info=Spielfilm Deutschland 2026\nDescription=Plot.\n", encoding="utf-8",
+        )
+        recording.with_suffix(".log").write_text(
+            "Das Erste HD (AC3,deu) 27/12/2026\n"
+            "20:15:01 / 00:00:01 (~ 0,62 MB) PID 5356: AC3 Audio 5.1, 48 khz, 448 kbps\n", encoding="utf-8",
+        )
+    _indexed_movies(service, tmp_path, ["Tatort - Alpha", "Tatort - Beta", "Tatort - Gamma"])
+    worker = service.library_metadata_worker
+    worker.apply_rows([{**row, "content_genres": '["Krimi"]'} for row in list(worker.rows.values())])
+    service.config = service.config.model_copy(update={
+        "media": service.config.media.model_copy(update={"pending_paths": (str(pool),)}),
+    })
+
+    def in_pool(rows):
+        return sum("Dann sind wir Helden_" in str(row.get("path")) for row in rows)
+
+    async def model(**kwargs):
+        run = kwargs["run_tool"]
+        for expected, arguments in (
+            (2, {"q": "Tatort: Dann sind wir Helden"}), (2, {"exact_title": "Tatort: Dann sind wir Helden"}),
+            (1, {"from_date": "2026-12-27", "to_date": "2026-12-27"}), (2, {"audio": "5.1"}),
+            (2, {"q": "Helden", "content_genre": "Krimi"}), (2, {"log_status": "pending"}),
+        ):
+            result = await run("library_search", arguments)
+            assert (in_pool(result["recordings"]), result["total"]) == (expected, expected), arguments
+        assert result["recordings"][0]["recorded_at"] == "2026-12-27T20:15:00"
+        assert result["recordings"][0]["audio"] == "5.1"
+        episodes = await run("series_episodes", {"name": "Tatort", "order": "recorded"})
+        assert in_pool(episodes["rows"]) == 1
+        assert not episodes["rows"][0]["in_library"]
+        for field, op, value in (("title", "contains", "Helden"), ("recorded_at", ">=", "2026-12-27"), ("audio", "=", "5.1")):
+            rows = await run("query", {"source": "library", "filter": [{"field": field, "op": op, "value": value}]})
+            assert rows["total"] == 2, field
+        assert (await run("lookup", {"q": "Tatort: Dann sind wir Helden"}))["total"] == 1
+        return {"reply": "OK", "tool_calls": [], "served_by": {}}
+
+    monkeypatch.setattr(app_module.chat_module, "chat", model)
+
+    async def scenario(web):
+        await login(web, "admin")
+        response = await web.post("/api/chat", json=question("Hallo Welt"))
+        assert response.status_code == 200, response.text
 
     asyncio.run(_run(app, scenario))

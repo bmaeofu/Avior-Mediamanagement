@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
+from collections import ChainMap, Counter
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -144,7 +148,8 @@ def _film_db_rows(
     return rows
 
 
-def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_db_client, movie_db_marks_filter):
+def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_db_client, movie_db_marks_filter,
+                  pending_library_matches):
     async def run_chat_tool(
         name: str,
         arguments: dict[str, object],
@@ -174,6 +179,72 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
 
         async def recordings():
             return await once("movies", asyncio.to_thread, load_movies)
+
+        async def recording_metadata(*, quality: bool = False):
+            """The metadata index plus rows for the recording drive.
+
+            The index covers only the library. Without rows of their own, pool
+            recordings dropped out of every date, genre, audio and resolution
+            filter. Logs are read only for a question about audio or resolution.
+            """
+            pool = [movie for movie in await recordings() if movie.log_status == "pending"]
+            return await once(("pool-metadata", quality), asyncio.to_thread, load_pool_rows, pool, quality)
+
+        def load_pool_rows(pool: Sequence[MovieFile], quality: bool):
+            worker_rows = service.library_metadata_worker.rows
+            if not pool:
+                return worker_rows
+            library = service.last_library
+            heads = {movie.path: series_head(movie) for movie in pool}
+            wanted = {head for head in heads.values() if head}
+            series_genres: dict[str, Counter] = {}
+            for movie in indexed_movies():
+                head = movie.path.stem.partition(" - ")[0].strip().casefold()
+                if head in wanted and (row := worker_rows.get(movie.path.as_posix())):
+                    if row.get("content_genres"):
+                        series_genres.setdefault(head, Counter())[row["content_genres"]] += 1
+            buckets = service.series_genres()
+            rows = {}
+            for movie in pool:
+                head = heads[movie.path]
+                copies = pending_library_matches(movie, library)
+                genres = next(
+                    (value for path in sorted(copies)
+                     if (value := (worker_rows.get(path) or {}).get("content_genres"))),
+                    None,
+                )
+                if genres is None and head in series_genres:
+                    genres = series_genres[head].most_common(1)[0][0]
+                rows[movie.path.as_posix()] = {
+                    "video_mtime": movie.modified,
+                    "recorded_at": movie.recorded_at,
+                    "info_line": movie.info_line,
+                    "series_name": movie.sidecar_title if ": " in (movie.sidecar_title or "") else None,
+                    "genre": buckets.get(head),
+                    "content_genres": genres,
+                    **(pool_quality(movie.path) if quality else {}),
+                }
+            return ChainMap(rows, worker_rows)
+
+        def series_head(movie) -> str:
+            title = movie.sidecar_title or ""
+            if ": " not in title:
+                title = (movie.search_name or movie.path.stem).replace(" - ", ": ", 1)
+            return title.partition(": ")[0].strip().casefold() if ": " in title else ""
+
+        def pool_quality(path) -> dict[str, object]:
+            facts = service.log_facts(path)
+            if facts is None:
+                return {}
+            return {
+                "resolution": f"{facts.width}x{facts.height}" if facts.width and facts.height else None,
+                "audio": None if facts.multichannel is None else ("5.1" if facts.multichannel else "2.0"),
+            }
+
+        def title_query(value: object) -> str:
+            # "Tatort: Titel" - no file name holds that colon. Search prefixes
+            # such as path: carry their value without a space and stay as they are.
+            return re.sub(r":\s+", " ", str(value or ""))
 
         def indexed_movies():
             library = service.last_library
@@ -312,7 +383,8 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
             if order not in {"inventory", "first_aired", "first_aired_owned", "recorded", "number"}:
                 return {"error": "Unbekannte Sortierung der Serienfolgen."}
             timer_rows = await once("timers", all_timer_rows) if order == "inventory" else []
-            movies = await recordings() if order == "inventory" else indexed_movies()
+            movies = indexed_movies() if order.startswith("first_aired") else await recordings()
+            metadata = metadata_worker.rows if order.startswith("first_aired") else await recording_metadata()
             series_name = str(arguments.get("name") or "").strip()
             patterns = service.config.series.episode_patterns
             catalog_key = series_key(series_name, patterns)
@@ -341,7 +413,7 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                         timer_rows=timer_rows,
                         library=movies,
                         patterns=patterns,
-                        indexed_metadata=metadata_worker.rows,
+                        indexed_metadata=metadata,
                         episode_guide=guide,
                         read_sidecars=False,
                         order=order,
@@ -441,6 +513,10 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
             metadata_worker = service.library_metadata_worker
             limit = max(1, min(500, number(arguments.get("limit"), 50)))
             offset = max(0, number(arguments.get("offset"), 0))
+            library = service.last_library
+            resolution = optional_text("resolution")
+            audio = optional_text("audio")
+            metadata = await recording_metadata(quality=bool(resolution or audio))
             days = optional_int("days")
             sort = optional_text("sort") or "name"
             min_rating = optional_float("min_rating")
@@ -452,7 +528,7 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                 with metadata_worker.lock:
                     return procedures_module.library_search(
                         movies,
-                        query=str(arguments.get("q") or ""),
+                        query=title_query(arguments.get("q")),
                         exact_title=optional_text("exact_title"),
                         kind=optional_text("kind"),
                         limit=limit,
@@ -465,11 +541,15 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                         year_to=optional_int("year_to"),
                         episode_patterns=service.config.series.episode_patterns,
                         **mark_filters,
-                        indexed_metadata=metadata_worker.rows,
+                        indexed_metadata=metadata,
+                        matching_copies=lambda movie: (
+                            pending_library_matches(movie, library)
+                            if movie.log_status == "pending" else {}
+                        ),
                         content_genre=optional_text("content_genre"),
                         program_type=optional_text("program_type"),
-                        resolution_filter=optional_text("resolution"),
-                        audio_filter=optional_text("audio"),
+                        resolution_filter=resolution,
+                        audio_filter=audio,
                         from_date=optional_text("from_date"),
                         to_date=optional_text("to_date"),
                         min_minutes=optional_int("min_minutes"),
@@ -486,6 +566,9 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
                     )
 
             result = await asyncio.to_thread(search)
+            for row in result["recordings"]:
+                if row["log_status"] == "pending":
+                    row.update(await asyncio.to_thread(pool_quality, Path(row["path"])))
             # Use scanned fields, not per-file probes or sidecar reads.
             result = await asyncio.to_thread(
                 service.with_quality, result, username, read_metadata=False
@@ -764,6 +847,9 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
             if source not in dataquery.FIELDS:
                 return {"error": f"unknown source '{source}'; valid: library, epg, timer, series"}
 
+            asked = json.dumps(arguments, default=str)
+            quality = any(field in asked for field in ("audio", "resolution", "width", "height"))
+
             async def query_rows():
                 if source == "epg":
                     return await asyncio.to_thread(procedures_module.epg_query_rows, service.last_decisions)
@@ -794,18 +880,20 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
 
                     return await asyncio.to_thread(series_rows)
 
+                metadata = await recording_metadata(quality=quality)
+
                 def library_rows():
                     worker = service.library_metadata_worker
                     with worker.lock:
                         return procedures_module.library_query_rows(
-                            movies, worker.rows, works_by_path=works_by_path,
+                            movies, metadata, works_by_path=works_by_path,
                             statuses_by_path=resolved[0], ratings_by_path=resolved[1],
                             new_days=service.config.media.new_window_days if username else 0,
                         )
 
                 return await asyncio.to_thread(library_rows)
 
-            rows = await once(("query", source), query_rows)
+            rows = await once(("query", source, quality), query_rows)
             if rows is None:
                 return {"error": marks_error, "rows": []}
             try:
@@ -833,7 +921,7 @@ def make_dispatch(service, auth, *, all_timer_rows, run_mediathek_search, movie_
             scope = str(arguments.get("scope") or "all")
             result = await asyncio.to_thread(
                 procedures_module.lookup,
-                str(arguments.get("q") or ""),
+                title_query(arguments.get("q")),
                 decisions=service.last_decisions if scope in {"all", "epg"} else (),
                 timer_rows=await once("timers", all_timer_rows) if scope in {"all", "timer"} else (),
                 library=await recordings() if scope in {"all", "library"} else (),

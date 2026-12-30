@@ -22,7 +22,7 @@ from typing import Sequence
 
 from movie_metadata.metadata import extract_txt_metadata
 
-from .library import MovieFile
+from .library import MovieFile, sidecar_recorded_at
 from .maintenance import PoolPolicy, PoolRecording, parse_pool_name, pool_identity
 
 # The listing is cheap, the sidecar reads are not; a minute keeps a recording
@@ -179,6 +179,8 @@ def _pending_movie(path: Path, modified: float, policy: PoolPolicy) -> MovieFile
         # DVBViewer writes a colon as a space, so a name can carry two in a row.
         # The keys ignore whitespace; the list should not show the artifact.
         search_name=" ".join(identity.name.split()) or None,
+        sidecar_title=str(metadata.get("title") or "").strip() or None,
+        recorded_at=sidecar_recorded_at(path) or recorded_at.isoformat(timespec="seconds"),
     )
 
 

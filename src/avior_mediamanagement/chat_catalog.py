@@ -17,7 +17,8 @@ _SNAPSHOTS = {
         'audio_codecs and audio_channels per track, probe_error, info_line, txt_duration_minutes. Optional metadata: '
         'event_id, pdc (programme identifier), timer_name, timer_duration_seconds (planned), recorded_duration_seconds '
         '(actual), errors, total_size_bytes. Enrich by library_metadata.path + video_mtime. '
-        'library-dirs.json caches directory listings by modification time. The recording pool is not the library.'
+        'library-dirs.json caches directory listings by modification time. The recording pool is not the library: '
+        'its files appear in library_search, lookup, series_episodes and query.library with log_status pending.'
     ),
     'decisions.json': (
         'One classification per EPG airing: event (channel_id, epg_id, event_id, pdc, channel_name, start/stop, '

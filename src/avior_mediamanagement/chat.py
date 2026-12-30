@@ -939,6 +939,11 @@ Begriffe - verbindlich, wie hier definiert:
   `library.pending: true` heißt: aufgenommen, aber noch im Aufnahme-Pool und
   nicht in der Bibliothek - sage dann "aufgenommen, noch nicht in der Bibliothek"
   statt "vorhanden" oder "neu".
+- Aufnahme-Laufwerk (Aufnahme-Pool) = fertige Aufnahmen, die noch nicht in die
+  Bibliothek übernommen sind. Du hast Zugriff darauf: `library_search`, `lookup`,
+  `series_episodes` und `query` mit `source: "library"` durchsuchen es immer mit;
+  die Zeilen tragen `log_status: "pending"`. Fragt der Operator nur nach dem
+  Aufnahme-Laufwerk, setze `log_status: "pending"`.
 - `action` (include/exclude/unresolved) ist das Urteil der Regeln,
   `timer_action` (add/keep/skip/not-applicable) ist das, was der Plan tut.
 - `reason` ist die Begründung, wörtlich aus dem Plan - zitiere sie, statt eine

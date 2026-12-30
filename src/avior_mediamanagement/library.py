@@ -159,6 +159,10 @@ class MovieFile:
     # still in the pool needs it: its file uses DVBViewer's scheme, while the
     # library name Avior-Go will write is built from the sidecar.
     search_name: str | None = None
+    # What the .txt of a pool recording states. The metadata index covers only
+    # the library, so the pool scan carries both values itself.
+    sidecar_title: str | None = None
+    recorded_at: str | None = None
 
 
 @dataclass(frozen=True)

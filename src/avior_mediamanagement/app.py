@@ -8354,6 +8354,7 @@ def create_app(
     dispatch = make_dispatch(
         service, auth, all_timer_rows=all_timer_rows, run_mediathek_search=run_mediathek_search,
         movie_db_client=movie_db_client, movie_db_marks_filter=movie_db_marks_filter,
+        pending_library_matches=_pending_library_matches,
     )
     register_chat(app, service, auth, dispatch, chat_endpoints)
 

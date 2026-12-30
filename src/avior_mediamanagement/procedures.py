@@ -354,9 +354,11 @@ PROCEDURES: list[dict[str, object]] = [
             "(`kind`), canonical Genre (`content_genre`), resolution, audio layout "
             "(`audio`, e.g. 5.1 or 2.0), duration, production year, recording date, "
             "IMDb rating, TMDb rating, own 1-5 rating, log status, mark status and "
-            "sorting. Recordings that are still in the recording pool are included "
-            "with log_status 'pending' and the name Avior-Go will give them - say so "
-            "in an answer ('recorded, not yet in the library'). Read-only."
+            "sorting. Recordings that are still on the recording drive (Aufnahme-Laufwerk, "
+            "recording pool) are included in every search with log_status 'pending' and "
+            "the name Avior-Go will give them - say so in an answer ('recorded, not yet "
+            "in the library'). log_status 'pending' lists only the recording drive. "
+            "Read-only."
         ),
         "parameters": [
             {
@@ -420,8 +422,11 @@ PROCEDURES: list[dict[str, object]] = [
                 "name": "log_status",
                 "type": "string",
                 "required": False,
-                "values": ["current", "outdated", "missing", "unknown"],
-                "description": "Log state from the Avior log / library scan.",
+                "values": ["current", "outdated", "missing", "unknown", "pending"],
+                "description": (
+                    "Log state from the Avior log / library scan; 'pending' = still "
+                    "on the recording drive (Aufnahme-Laufwerk)."
+                ),
             },
             {
                 "name": "from_date",
@@ -1614,6 +1619,11 @@ def _folder_series_name(movie: MovieFile) -> str | None:
     return folder if rest[:1].isspace() else None
 
 
+def _recording_name(movie: MovieFile) -> str:
+    """The library name; a pool file's own stem ends in its channel and time."""
+    return movie.search_name or movie.path.stem
+
+
 def _indexed_series_name(
     movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
 ) -> str | None:
@@ -1645,8 +1655,8 @@ def _indexed_series_name(
     # head must still begin the stem as a whole word.
     if ": " in name:
         head = name.split(": ", 1)[0].strip()
-        if head and movie.path.stem.casefold().startswith(head.casefold()):
-            rest = movie.path.stem[len(head):]
+        if head and _recording_name(movie).casefold().startswith(head.casefold()):
+            rest = _recording_name(movie)[len(head):]
             if rest[:1].isspace():
                 return _PART_MARKER.sub("", head).strip() or head
     return name or None
@@ -1670,7 +1680,7 @@ def _recognized_series_keys(
             key = series_key(metadata_name, patterns)
             if key:
                 keys.add(key)
-        segments = [segment.strip() for segment in movie.path.stem.split(" - ") if segment.strip()]
+        segments = [segment.strip() for segment in _recording_name(movie).split(" - ") if segment.strip()]
         # The final segment is episode text; patterns also match titles like "Folge 4".
         for index, segment in enumerate(segments):
             if index == len(segments) - 1 and (
@@ -1770,29 +1780,29 @@ def _series_parts_for_movie(
     # Without this, roman-numeral season titles split one series into
     # Wilder / Wilder II / Wilder III / Wilder IV in the catalog.
     if (
-        season_number(movie.path.stem, patterns) is not None
-        and episode_in_season_number(movie.path.stem, patterns) is not None
+        season_number(_recording_name(movie), patterns) is not None
+        and episode_in_season_number(_recording_name(movie), patterns) is not None
     ):
         # A marker on the last segment of a compound series name must
         # not drop its prefix when the sidecar confirms the entire name.
-        if metadata_name and " - " in metadata_name and series_key(movie.path.stem, patterns) == series_key(metadata_name, patterns):
-            parsed = _series_parts_for_name(movie.path.stem, metadata_name, patterns)
+        if metadata_name and " - " in metadata_name and series_key(_recording_name(movie), patterns) == series_key(metadata_name, patterns):
+            parsed = _series_parts_for_name(_recording_name(movie), metadata_name, patterns)
             if parsed is not None:
                 return parsed
-        return _series_parts(movie.path.stem, patterns, known_series_keys)
+        return _series_parts(_recording_name(movie), patterns, known_series_keys)
     if metadata_name:
-        parsed = _series_parts_for_name(movie.path.stem, metadata_name, patterns)
+        parsed = _series_parts_for_name(_recording_name(movie), metadata_name, patterns)
         if parsed is not None:
             return parsed
         key = series_key(metadata_name, patterns)
         if key:
             # The name may be the folder that begins the file name; then the
             # rest is the episode ("Der Bozen-Krimi Zuendstoff" -> "Zuendstoff").
-            episode = movie.path.stem
+            episode = _recording_name(movie)
             if episode.casefold().startswith(metadata_name.casefold()):
                 episode = episode[len(metadata_name):].strip(" -:.,;")
             return key, _clean_series_label(metadata_name, patterns), episode
-    return _series_parts(movie.path.stem, patterns, known_series_keys)
+    return _series_parts(_recording_name(movie), patterns, known_series_keys)
 
 
 def _series_production_number(
@@ -2035,7 +2045,7 @@ def series_episodes(
         if not head_matches(label):
             # A transcoded file may have no series folder or separator, and
             # its TXT title may contain both names. Require an exact guide title.
-            stem = movie.path.stem
+            stem = _recording_name(movie)
             if not guide_prefix or not stem.casefold().startswith(guide_prefix):
                 continue
             suffix = stem[len(requested):]
@@ -2045,15 +2055,15 @@ def series_episodes(
             if not isinstance(episode_guide, EpisodeGuide) or episode_title_key(raw_episode) not in episode_guide.by_title:
                 continue
             series_id = wanted
-        episode = raw_episode or movie.path.stem
+        episode = raw_episode or _recording_name(movie)
         episode_number = _episode_number_for(movie, metadata_rows, read_sidecars=read_sidecars)
         key = "" if release_order else episode_identity_key(
-            raw_episode, movie.path.stem, patterns, episode_number=episode_number
+            raw_episode, _recording_name(movie), patterns, episode_number=episode_number
         )
         entry = held.get(key) if order == "inventory" else None
         if entry is None:
             number = _series_production_number(
-                movie.path.stem,
+                _recording_name(movie),
                 patterns,
                 series_id,
                 _indexed_series_name(movie, metadata_rows),
@@ -2062,10 +2072,10 @@ def series_episodes(
                 value = str(episode_number).strip()
                 if value.isdigit():
                     number = int(value)
-            season = season_number(movie.path.stem, patterns) or season_from_path(
+            season = season_number(_recording_name(movie), patterns) or season_from_path(
                 movie.path
             )
-            marker_episode = episode_in_season_number(movie.path.stem, patterns)
+            marker_episode = episode_in_season_number(_recording_name(movie), patterns)
             if order != "inventory":
                 season = int(season) if season is not None else None
                 marker_episode = int(marker_episode) if marker_episode is not None else None
@@ -2100,9 +2110,12 @@ def series_episodes(
                     recorded_times[key] = moment
                 held[key] = {
                     "episode": episode, "season": season, "episode_in_season": marker_episode,
-                    "number": number, "recorded_at": recorded_at, "in_library": True,
+                    "number": number, "recorded_at": recorded_at,
+                    "in_library": movie.log_status != "pending",
                     "path": str(movie.path),
                 }
+                if movie.log_status == "pending":
+                    held[key]["log_status"] = "pending"
                 continue
             # A complete marker ("S03_E01", "Staffel 3, Folge 12") needs no
             # guide. Otherwise the episode title is the reliable guide key; the
@@ -2155,6 +2168,8 @@ def series_episodes(
                     f"{movie.width}x{movie.height}" if movie.width and movie.height else None
                 ),
             }
+            if movie.log_status == "pending":
+                held[key]["log_status"] = "pending"
         else:
             entry["copies"] = int(entry["copies"]) + 1
 
@@ -2918,10 +2933,17 @@ def library_search(
 
     moment = time.time()
 
-    exact = exact_title.strip().casefold() if exact_title else None
+    def comparable(title: str) -> str:
+        # A file name cannot hold a colon: "Tatort: X" is stored as "Tatort X"
+        # in the pool and as "Tatort - X" in the library.
+        return re.sub(r"(?:\s*:\s+|\s+[-\u2013]\s+|\s+)", " ", title).strip().casefold()
+
+    exact = comparable(exact_title) if exact_title else None
 
     def matches_query(movie: MovieFile) -> bool:
-        if exact and (movie.search_name or movie.path.stem).casefold() != exact:
+        if exact and exact not in (
+            comparable(movie.search_name or movie.path.stem), comparable(movie.sidecar_title or "")
+        ):
             return False
         if not terms:
             return True
@@ -3300,14 +3322,14 @@ def library_search(
         )
         if not episode or not key:
             return None
-        if episode_marker(movie.path.stem, episode_patterns) is not None:
+        if episode_marker(_recording_name(movie), episode_patterns) is not None:
             return label
-        head = movie.path.stem.partition(" - ")[0].strip().casefold()
+        head = _recording_name(movie).partition(" - ")[0].strip().casefold()
         if row_series_heads.get(head, 0) >= RECURRING_SERIES:
             return label
         metadata_name = _indexed_series_name(movie, metadata_rows)
         if metadata_name:
-            parsed = _series_parts_for_name(movie.path.stem, metadata_name, episode_patterns)
+            parsed = _series_parts_for_name(_recording_name(movie), metadata_name, episode_patterns)
             if parsed is not None and parsed[2]:
                 return label
             # A folder/sidecar name that begins the file name but is not
