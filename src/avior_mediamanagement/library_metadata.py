@@ -309,7 +309,7 @@ class LibraryMetadataIndex:
                 f"SELECT COUNT(*) FROM library_metadata WHERE {where}", params
             ).fetchone()[0]
             rows = connection.execute(
-                "SELECT path, video_mtime, year, nfo_year, txt_year, nfo_runtime,"
+                "SELECT path, video_mtime, recorded_at, year, nfo_year, txt_year, nfo_runtime,"
                 " video_runtime, (nfo_runtime - video_runtime) AS runtime_diff,"
                 " nfo_score, nfo_status, year_diff, plot_sim_score,"
                 " nfo_score_type, nfo_recommendation, nfo_recommendation_key,"

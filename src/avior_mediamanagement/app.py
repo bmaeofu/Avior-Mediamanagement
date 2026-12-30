@@ -4148,6 +4148,14 @@ def _genre_nfo_context(path: str) -> dict[str, object]:
             for genre in root.findall("genre")
             if (genre.text or "").strip()
         ],
+        "directors": [
+            name for item in root.findall("director") if (name := (item.text or "").strip())
+        ],
+        "actors": [
+            name
+            for item in root.findall("actor")
+            if (name := (item.findtext("name") or "").strip())
+        ],
     }
 
 
@@ -4391,7 +4399,7 @@ def _llm_genre_batch(
     return result
 
 
-DISCREPANCY_RECOMMENDATION_REVISION = 7
+DISCREPANCY_RECOMMENDATION_REVISION = 8
 
 
 def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
@@ -4427,6 +4435,7 @@ def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
         add("Land", ", ".join(str(item) for item in countries if str(item).strip()))
     else:
         add("Land", countries)
+    add("Aufnahmedatum", str(row.get("recorded_at") or "")[:10])
     if nfo:
         add("NFO-Titel", nfo.get("title"))
         add("NFO-Jahr", nfo.get("year"))
@@ -4436,10 +4445,11 @@ def _discrepancy_context(path: str, row: Mapping[str, object]) -> str:
         nfo_genres = nfo.get("genres") or []
         if nfo_genres:
             add("NFO-Genres", ", ".join(str(item) for item in nfo_genres))
-    nfo_runtime = row.get("nfo_runtime")
+        add("NFO-Regie", ", ".join(nfo.get("directors") or []))
+        add("NFO-Darsteller", ", ".join((nfo.get("actors") or [])[:8]))
+    # The NFO runtime stays out: it is often taken from the video file, so it
+    # matches even when the NFO belongs to another film.
     video_runtime = row.get("video_runtime")
-    if isinstance(nfo_runtime, (int, float)):
-        add("NFO-Laufzeit", f"{int(nfo_runtime)} min")
     if isinstance(video_runtime, (int, float)):
         add("Video-Laufzeit", f"{int(video_runtime)} min")
     return " | ".join(parts)
@@ -4460,13 +4470,15 @@ def _decisions_discrepancy_batch(
     header = (
         "Die NFO ist eine XML-Metadatendatei neben der Aufnahme. "
         "Die Felder NFO-* stammen aus dieser Datei (Titel, Jahr, Plot, Genres, "
-        "Laufzeit). Die übrigen Felder stammen aus den .txt/.log-Dateien neben "
+        "Regie, Darsteller). Die übrigen Felder stammen aus den .txt/.log-Dateien neben "
         "der Aufnahme (Titel, Info, Beschreibungs-Meta, Beschreibung, Jahr, "
-        "Laufzeit, Land). Beschreibungs-Meta ist der Metadaten-Teil aus der "
+        "Laufzeit, Land, Aufnahmedatum). Beschreibungs-Meta ist der Metadaten-Teil aus der "
         "Beschreibung (z. B. Genre, Land, Jahr), Beschreibung der eigentliche "
         "Beschreibungstext. Jahr, Laufzeit und Land sind die Angaben der "
-        "Aufnahme; NFO-Laufzeit ist die Laufzeit laut NFO und Video-Laufzeit "
-        "die tatsächliche Länge der Videodatei. Prüfe, ob NFO und Aufnahme "
+        "Aufnahme; Video-Laufzeit ist die tatsächliche Länge der Videodatei. "
+        "Aufnahmedatum ist der Tag der Ausstrahlung: Ein Film kann deutlich "
+        "älter sein, bei jährlichen Veranstaltungen weist es auf den Jahrgang "
+        "hin. Prüfe, ob NFO und Aufnahme "
         "denselben Film beschreiben."
     )
     input_text = "\n".join(
