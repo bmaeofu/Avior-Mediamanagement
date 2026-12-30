@@ -229,7 +229,6 @@ _MOVIE_DB_DROP_HEADERS = frozenset(
     }
 )
 
-_SUGGEST_TEMPERATURE = 0.2
 
 
 def configure_logging() -> None:
@@ -371,7 +370,6 @@ from .probe import MediaFacts, ProbeCache, audio_layout, probe_media
 from .registry import ManagedTimer, TimerRegistry, timer_signature
 from .runs import RunHistory
 from .rules import (
-    Classifier,
     OpenAICompatibleClassifier,
     canonical_movie_key,
     classify_event,
@@ -731,17 +729,16 @@ def _library_series_keys(
     return from_episodes, from_folders
 
 
-def _routes(config: AppConfig, role: str) -> list[dict[str, object]]:
+def _routes(config: AppConfig, role: str, *, static: bool = False) -> list[dict[str, object]]:
+    steps = config.llm.task_steps(role) if static else config.llm.service_config().get(role, [])
     return [dict(route, service_id=route["id"], base_url=f"{config.llm.service_url}/v1")
-            for route in config.llm.service_config().get(role, [])]
+            for route in steps]
 
 
 def chat_endpoints(config: AppConfig, *, for_job: bool = False) -> list[dict[str, object]]:
-    routes = _routes(config, "chat")
     if for_job:
-        # Interactive catalog rotation does not apply to background tasks.
-        first = next((route for route in routes if route.get("fallback")), None)
-        return [route for route in routes if not route.get("fallback") or route is first]
+        return _routes(config, "chat", static=True)
+    routes = _routes(config, "chat")
     if len(routes) > 1 and config.llm.chat.preference == "fastest":
         settings = config.llm.chat
         try:
@@ -758,10 +755,7 @@ def chat_endpoints(config: AppConfig, *, for_job: bool = False) -> list[dict[str
 
 
 def decision_endpoints(config: AppConfig) -> list[dict[str, object]]:
-    routes = _routes(config, "decision")
-    if routes or config.llm.service_config().get("decision_configured"):
-        return routes
-    return chat_endpoints(config, for_job=True)
+    return _routes(config, "decision", static=True)
 
 
 def _apply_library_series(
@@ -1018,7 +1012,7 @@ class TimerApplication:
         self.epg_store = EpgStore(self.state_dir / "epg.sqlite")
         self.epg_refreshed_at: datetime | None = self.epg_store.last_refresh()
         self.epg_event_count: int = self.epg_store.count()
-        self.llm: Classifier | None = self._make_llm(self.config)
+        self.llm = self._make_llm(self.config)
         self._lock = asyncio.Lock()
         # The outcome of the last cycle survives a restart, so the overview
         # shows when it ran and how it ended so it does not start at "not-run".
@@ -1247,11 +1241,11 @@ class TimerApplication:
             timeout_seconds=config.avior_go.timeout_seconds,
         )
 
-    def _make_llm(self, config: AppConfig) -> Classifier | None:
+    def _make_llm(self, config: AppConfig) -> OpenAICompatibleClassifier | None:
         if not config.llm.service_url:
             return None
         return OpenAICompatibleClassifier(
-            base_url=f"{config.llm.service_url}/v1", model="epg", timeout_seconds=210,
+            base_url=f"{config.llm.service_url}/v1",
         )
 
     async def close(self) -> None:
@@ -1585,8 +1579,10 @@ class TimerApplication:
                 movie = canonical_movie_key(event)
                 if movie:
                     description_by_movie.setdefault(movie, event.description)
-            policy = await asyncio.to_thread(config.llm.service_config) if self.llm else {}
-            classifier = self.llm if policy.get("enabled") else None
+            steps = await asyncio.to_thread(config.llm.task_steps, "epg") if self.llm else []
+            classifier = self.llm if steps else None
+            if classifier is not None:
+                classifier.timeout_seconds = sum(step.get("timeout_seconds", 300) for step in steps)
             minimum_confidence = config.llm.minimum_confidence or 0.0
             decisions = []
             for position, event in enumerate(epg_events):
@@ -7474,9 +7470,6 @@ def create_app(
                         messages,
                         tools=None,
                         fallback=index > 0,
-                        # At zero some small models repeat a single token.
-                        temperature=_SUGGEST_TEMPERATURE,
-                        max_tokens=200,
                     )
                 except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError):
                     continue
