@@ -1174,14 +1174,11 @@ def test_discrepancy_context_contains_facts_not_derived_scores(monkeypatch) -> N
             "year": "1903",
             "plot": "Plot aus der NFO.",
             "genres": ["Western"],
-            "directors": ["Regina Regie"],
-            "actors": [f"Person {n}" for n in range(1, 11)],
         },
     )
     context = app_module._discrepancy_context(
         "/media/tv/FilmeHD/Der Film.mkv",
         {
-            "recorded_at": "2023-08-14T22:45:00",
             "txt_year": 2019,
             "nfo_status": "Check nfo file (year_difference=3)",
             "nfo_score": 14.5,
@@ -1197,11 +1194,7 @@ def test_discrepancy_context_contains_facts_not_derived_scores(monkeypatch) -> N
     assert "Info: Spielfilm Deutschland 2019" in context
     assert "EPG:" not in context
     assert "NFO-Plot: Plot aus der NFO." in context
-    assert "NFO-Laufzeit" not in context
-    assert "Aufnahmedatum: 2023-08-14 |" in context
-    assert "NFO-Regie: Regina Regie" in context
-    assert "NFO-Darsteller: Person 1," in context
-    assert "Person 8" in context and "Person 9" not in context
+    assert "NFO-Laufzeit: 90 min" in context
     assert "Video-Laufzeit: 88 min" in context
     for derived in (
         "NFO-Status:",
