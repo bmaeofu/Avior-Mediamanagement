@@ -89,22 +89,27 @@ const hiddenActive = computed(() => props.active.some((filter) => filter.more));
 
 .filter-bar > :deep(.v-input),
 .filter-bar > :deep(.date-field) {
-  flex: 1 1 165px;
-  min-width: 155px;
+  flex: 1 1 140px;
+  min-width: 135px;
   max-width: 100%;
 }
 
 .filter-bar > :deep(.filter-wide) {
-  flex: 2 1 240px;
-  min-width: 220px;
+  flex: 2 1 190px;
+  min-width: 190px;
 }
 
 .filter-bar > :deep(.filter-genre),
 .filter-bar > :deep(.filter-status),
 .filter-bar > :deep(.filter-field),
 .filter-bar > :deep(.filter-select) {
-  flex: 1 1 170px;
-  min-width: 155px;
+  flex: 1 1 140px;
+  min-width: 135px;
+}
+
+.filter-bar > :deep(.filter-status) {
+  flex-basis: 165px;
+  min-width: 165px;
 }
 
 .filter-bar > :deep(.filter-date) {
@@ -119,7 +124,7 @@ const hiddenActive = computed(() => props.active.some((filter) => filter.more));
 }
 
 .filter-bar > :deep(.range-filter-chip) {
-  flex: 1 1 170px;
+  flex: 1 1 155px;
   min-width: 155px;
 }
 

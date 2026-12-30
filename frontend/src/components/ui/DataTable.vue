@@ -128,14 +128,15 @@ let fittedWidth = 0;
 
 /**
  * Picks the roomiest layout in which the rows fit the page: 0 normal, 1 tight
- * cells, 2 also wraps chips and buttons, 3 stacks each row (see tables.css).
+ * cells, 2 also wraps chips and buttons, 3 also breaks long words at a
+ * syllable, 4 stacks each row (see tables.css).
  */
 function fit(): void {
   const el = root.value;
   const scroll = el?.querySelector<HTMLElement>(":scope > .dt-scroll");
   if (!el || !scroll || !el.clientWidth) return;
   fittedWidth = el.clientWidth;
-  for (let level = 0; level <= 3; level += 1) {
+  for (let level = 0; level <= 4; level += 1) {
     el.dataset.fit = String(level);
     if (scroll.scrollWidth <= scroll.clientWidth) return;
   }

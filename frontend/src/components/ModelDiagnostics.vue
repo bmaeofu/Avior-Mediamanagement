@@ -58,8 +58,11 @@ onMounted(refresh);
 </script>
 
 <template>
-  <SectionHeader :title="t('Model diagnostics')"
+  <SectionHeader :title="t('Log')"
     :subtitle="t('Since service start. P95 uses the last 256 attempts. Token counts are shown only when reported.')">
+    <template #tabs>
+      <slot name="tabs" />
+    </template>
     <template #actions>
       <RowActionBtn icon="mdi-refresh" :loading="loading" @click="refresh">{{ t("Refresh") }}</RowActionBtn>
     </template>

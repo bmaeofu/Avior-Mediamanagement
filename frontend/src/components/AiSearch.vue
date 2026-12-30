@@ -65,7 +65,7 @@ onDeactivated(cancel);
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 14px;
 }
 .ai-search__input {
   min-width: 0;

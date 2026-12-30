@@ -94,7 +94,7 @@ const shortColumns = computed<DataTableColumn<ShortRow>[]>(() => [
   },
   {
     key: "library_errors",
-    label: t("Ex. ERRORS"),
+    label: t("Ex. errors"),
     numeric: true,
     align: "right",
     nowrap: true,

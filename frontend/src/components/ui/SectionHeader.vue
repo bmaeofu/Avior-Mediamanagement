@@ -152,6 +152,13 @@ withDefaults(
   min-width: 0;
 }
 
+/* A long title wraps inside itself, so the info button keeps its place beside it. */
+@media (max-width: 640px) {
+  .sec-header__title {
+    max-width: calc(100% - 50px);
+  }
+}
+
 .info-card {
   max-width: min(460px, calc(100vw - 24px));
   padding: 14px 16px;

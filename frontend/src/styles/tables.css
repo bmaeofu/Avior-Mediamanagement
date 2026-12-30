@@ -64,8 +64,6 @@
   color: var(--text-secondary);
   font-size: var(--text-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: middle;
@@ -98,8 +96,6 @@
   position: static;
   padding: 4px 6px;
   background: var(--bg-surface);
-  text-transform: none;
-  letter-spacing: 0;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -321,61 +317,86 @@ th.dt-align-center,
   overflow-wrap: anywhere;
 }
 
-/* Set by DataTable when the rows would not fit the page: 1 and 2 save width,
-   3 stacks every row. The font size of the cells never changes. */
-.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler) {
+/* Set by DataTable when the rows would not fit the page: 1 to 3 save width,
+   4 stacks every row. The font size of the cells never changes. */
+.dt-root:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler) {
   padding-inline: 6px;
 }
 
-.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table thead th {
-  letter-spacing: 0;
-  text-transform: none;
-}
-
-.dt-root:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .dt-sort-icon:not(.dt-sort-icon--active) {
+.dt-root:not([data-fit="0"]) .dt-sort-icon:not(.dt-sort-icon--active) {
   display: none;
 }
 
-.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table .dt-grow {
+.dt-root:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .dt-table .dt-grow {
   min-width: 170px;
 }
 
-.dt-root[data-fit="2"] .dt-table :is(th, td):not(.dt-col-select, .dt-filler) {
+.dt-root:is([data-fit="2"], [data-fit="3"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler) {
   padding-inline: 4px;
 }
 
-.dt-root[data-fit="2"] .dt-table .dt-grow {
+.dt-root:is([data-fit="2"], [data-fit="3"]) .dt-table .dt-grow {
   min-width: 140px;
 }
 
-.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler):first-child {
+.dt-root:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler):first-child {
   padding-left: 14px;
 }
 
-.dt-root:is([data-fit="1"], [data-fit="2"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler):last-child {
+.dt-root:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .dt-table :is(th, td):not(.dt-col-select, .dt-filler):last-child {
   padding-right: 8px;
 }
 
-.dt-root[data-fit="2"] .dt-cell:not(.dt-grow, .dt-nowrap) > .dt-content {
+.dt-root:is([data-fit="2"], [data-fit="3"]) .dt-cell:not(.dt-grow, .dt-nowrap) > .dt-content {
   width: min-content;
 }
 
-.dt-root:is([data-fit="2"], [data-fit="3"]) :is(.dt-actions, .stream-actions, .play-window-cell) {
+.dt-root:is([data-fit="2"], [data-fit="3"], [data-fit="4"]) :is(.dt-actions, .stream-actions, .play-window-cell) {
   flex-wrap: wrap;
 }
 
-.dt-root:is([data-fit="2"], [data-fit="3"]) td .status-pill {
+.dt-root:is([data-fit="2"], [data-fit="3"], [data-fit="4"]) td .status-pill {
   white-space: normal;
   flex-shrink: 1;
 }
 
+/* Long words such as "Dokumentation" break at a syllable, in cells and headings. */
+.dt-root[data-fit="3"] .dt-table thead th,
+.dt-root[data-fit="3"] .dt-cell:not(.dt-grow, .dt-nowrap) {
+  hyphens: auto;
+  hyphenate-limit-chars: 8 4 4;
+}
+
+/* Room for half a long word plus its hyphen, so no word breaks twice. */
+.dt-root[data-fit="3"] .dt-cell:not(.dt-grow, .dt-nowrap) > .dt-content {
+  width: max-content;
+  max-width: 9ch;
+}
+
+.dt-root[data-fit="3"] .dt-cell:not(.dt-grow, .dt-nowrap) > .dt-content:has(.status-pill) {
+  width: min-content;
+  max-width: none;
+}
+
+.dt-root[data-fit="3"] .dt-table :is(th, td):not(.dt-col-select, .dt-filler, :first-child, :last-child) {
+  padding-inline: 3px;
+}
+
+.dt-root[data-fit="3"] .dt-table .dt-grow {
+  min-width: 130px;
+}
+
+.dt-root[data-fit="3"] .stream-actions {
+  width: 114px;
+}
+
 /* Stacked rows: the headings stay as a wrapping line of sort buttons. */
-.dt-root[data-fit="3"] .dt-table,
-.dt-root[data-fit="3"] .dt-table :is(thead, tbody) {
+.dt-root[data-fit="4"] .dt-table,
+.dt-root[data-fit="4"] .dt-table :is(thead, tbody) {
   display: block;
 }
 
-.dt-root[data-fit="3"] .dt-table tr {
+.dt-root[data-fit="4"] .dt-table tr {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -383,15 +404,15 @@ th.dt-align-center,
   padding: 10px 14px;
 }
 
-.dt-root[data-fit="3"] .dt-table thead tr {
+.dt-root[data-fit="4"] .dt-table thead tr {
   background: var(--surface-header);
 }
 
-.dt-root[data-fit="3"] .dt-table tbody tr + tr {
+.dt-root[data-fit="4"] .dt-table tbody tr + tr {
   border-top: 1px solid var(--border-subtle);
 }
 
-.dt-root[data-fit="3"] .dt-table :is(thead, tbody) :is(th, td):is(th, .dt-cell, .dt-col-actions, .dt-empty-cell) {
+.dt-root[data-fit="4"] .dt-table :is(thead, tbody) :is(th, td):is(th, .dt-cell, .dt-col-actions, .dt-empty-cell) {
   position: static;
   width: auto;
   min-width: 0;
@@ -401,43 +422,43 @@ th.dt-align-center,
   text-align: left;
 }
 
-.dt-root[data-fit="3"] .dt-table .dt-filler {
+.dt-root[data-fit="4"] .dt-table .dt-filler {
   display: none;
 }
 
-.dt-root[data-fit="3"] .dt-table tbody .dt-grow {
+.dt-root[data-fit="4"] .dt-table tbody .dt-grow {
   flex: 1 1 100%;
 }
 
-.dt-root[data-fit="3"] .dt-table .dt-cell:not(.dt-grow) {
+.dt-root[data-fit="4"] .dt-table .dt-cell:not(.dt-grow) {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
 }
 
-.dt-root[data-fit="3"] .dt-table .dt-cell:not(.dt-grow)::before {
+.dt-root[data-fit="4"] .dt-table .dt-cell:not(.dt-grow)::before {
   content: attr(data-label);
   flex: none;
   color: var(--text-muted);
   font-size: var(--text-xs);
 }
 
-.dt-root[data-fit="3"] .dt-table .dt-cell > .dt-content {
+.dt-root[data-fit="4"] .dt-table .dt-cell > .dt-content {
   width: auto;
   min-width: 0;
   max-width: 100%;
 }
 
-.dt-root[data-fit="3"] .dt-table .dt-empty-cell {
+.dt-root[data-fit="4"] .dt-table .dt-empty-cell {
   flex: 1;
 }
 
 /* A stacked row has no left cell edge, so the marker belongs to the row. */
-.dt-root[data-fit="3"] .dt-table tbody tr.dt-row-active {
+.dt-root[data-fit="4"] .dt-table tbody tr.dt-row-active {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
-.dt-root[data-fit="3"] .dt-table tbody tr.dt-row-active td:first-child {
+.dt-root[data-fit="4"] .dt-table tbody tr.dt-row-active td:first-child {
   box-shadow: none;
 }
 
@@ -569,8 +590,6 @@ th.dt-align-center,
 .summary-dl-item dt {
   font-size: var(--text-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   color: var(--text-muted);
 }
 
@@ -610,12 +629,12 @@ th.dt-align-center,
     min-height: 44px;
   }
 
-  .dt-root[data-fit="3"] .dt-table thead tr {
+  .dt-root[data-fit="4"] .dt-table thead tr {
     padding-block: 0;
     row-gap: 0;
   }
 
-  .dt-root[data-fit="3"] .dt-table thead th {
+  .dt-root[data-fit="4"] .dt-table thead th {
     min-width: 0 !important;
   }
 

@@ -1541,7 +1541,6 @@ function onMediathekSort(field: string): void {
   min-width: calc(7.4ch + 10px);
   padding-left: 10px;
   text-align: right;
-  opacity: 0.9;
   border-left: 1px solid color-mix(in srgb, currentColor 28%, transparent);
 }
 

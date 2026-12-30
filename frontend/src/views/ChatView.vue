@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import ChatMarkdown from "../components/ChatMarkdown.vue";
 import ChatResults from "../components/ChatResults.vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import {
@@ -422,7 +423,8 @@ function openFilmDb(filters: Record<string, string> | null): void {
       <div v-else ref="logPanel" class="chat-log-panel" @scroll.passive="trackScroll">
         <div v-for="(message, index) in chat.chatMessages.value" :key="`${chat.chatId.value}:${index}`" class="chat-entry">
           <div :class="['chat-bubble', message.role === 'user' ? 'chat-user' : 'chat-assistant']">
-            {{ message.content }}
+            <ChatMarkdown v-if="message.role === 'assistant'" :text="message.content" />
+            <template v-else>{{ message.content }}</template>
           </div>
 
           <div

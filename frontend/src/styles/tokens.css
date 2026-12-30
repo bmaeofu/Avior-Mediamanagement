@@ -120,11 +120,11 @@
   --focus: var(--accent);
 
   --tone-primary-bg: var(--accent-soft);
-  --tone-primary-fg: var(--accent);
+  --tone-primary-fg: var(--accent-hover);
   --tone-primary-border: var(--accent-border);
 
   --tone-success-bg: var(--add-bg);
-  --tone-success-fg: var(--add);
+  --tone-success-fg: #0f6129;
   --tone-success-border: var(--add-border);
 
   --tone-warning-bg: var(--change-bg);
@@ -136,7 +136,7 @@
   --tone-error-border: var(--destroy-border);
 
   --tone-info-bg: var(--accent-soft);
-  --tone-info-fg: var(--accent);
+  --tone-info-fg: var(--accent-hover);
   --tone-info-border: var(--accent-border);
 
   --tone-secondary-bg: var(--skipped-bg);
@@ -223,6 +223,10 @@
   --shadow-sidebar: 0 4px 16px rgba(0, 0, 0, 0.28);
   --shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.5);
   --shadow-sheet: 0 26px 64px rgba(0, 0, 0, 0.62);
+
+  /* Text on the tinted pills needs more contrast than the plain colour gives */
+  --tone-success-fg: var(--add);
+  --tone-error-fg: #fca5a5;
 
   /* Dark-specific Avior surface alias overrides */
   --bg: var(--bg-canvas);

@@ -87,6 +87,11 @@ const selectedDecision = decisionSelection.selectedRow;
 const selectedInclude = includeSelection.selectedRow;
 const selectedExclusion = exclusionSelection.selectedRow;
 
+function onTitleFilter(value: string | null): void {
+  planning.filterTitle.value = value ?? "";
+  planning.onDecisionText(value);
+}
+
 watch(
   () => planning.planSection.value,
   () => {
@@ -339,7 +344,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
         <AiSearch view="planning" :apply="planning.openWithPreset" />
         <FilterBar :active="activeFilters">
           <v-combobox
-            v-model="planning.filterTitle.value"
+            :model-value="planning.filterTitle.value || null"
             :items="planning.decisionSearchSuggestions.value"
             :label="t('Title or subtitle')"
             clearable
@@ -347,7 +352,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
             hide-details
             hide-no-data
             class="filter-wide"
-            @update:model-value="planning.onDecisionText"
+            @update:model-value="onTitleFilter"
             @blur="planning.decisionTyping.value = false"
           />
           <v-select
@@ -455,7 +460,7 @@ const exclusionColumns = computed<DataTableColumn<ExcludedSeries>[]>(() => [
         <div class="table-card-header planning-card-header">
           <div class="planning-header-top">
             <div class="table-card-title">
-              <h3>{{ t("EPG DECISIONS") }}</h3>
+              <h3>{{ t("EPG decisions") }}</h3>
               <StatusPill tone="neutral">
                 {{ t("{count} events", { count: planning.filteredDecisions.value.length }) }}
               </StatusPill>

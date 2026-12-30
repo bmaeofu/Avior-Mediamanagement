@@ -486,9 +486,9 @@ watch(filtersQuery, () => void loadDiscrepancies());
       </div>
 
       <v-alert v-if="error" type="error" variant="tonal" density="compact">
-        {{ error }}
+        {{ tServer(error) }}
       </v-alert>
-      <v-alert v-if="actionError" type="error" variant="tonal" density="compact" closable @click:close="actionError = null">
+      <v-alert v-if="actionError && actionError !== tServer(error)" type="error" variant="tonal" density="compact" closable @click:close="actionError = null">
         {{ actionError }}
       </v-alert>
       <v-alert v-if="actionMessage" type="success" variant="tonal" density="compact" closable @click:close="actionMessage = null">

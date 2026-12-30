@@ -572,7 +572,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         <AiSearch view="library" :apply="(preset) => library.openLibraryWith(preset, false)" />
         <FilterBar :active="activeLibraryFilters">
           <v-combobox
-            v-model="library.libraryQuery.value"
+            :model-value="library.libraryQuery.value || null"
+            @update:model-value="(value: string | null) => (library.libraryQuery.value = value ?? '')"
             :items="library.librarySuggestionItems.value"
             :label="t('Title or series')"
             density="compact"

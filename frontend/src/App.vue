@@ -62,6 +62,26 @@ const activeTabComponent = computed<Component>(
   () => TAB_COMPONENTS[core.activeTab.value] ?? OverviewView,
 );
 
+/** Areas that failed the same way share one line. */
+const problemGroups = computed(() => {
+  const groups = new Map<string, { areas: string[]; message: string; note: string }>();
+  for (const { area, message } of notifications.problemList.value) {
+    const text = tServer(message).trim();
+    const updated = core.lastUpdated.value[area];
+    const note = updated
+      ? t("Last successful refresh: {when}.", { when: core.formatDate(updated) })
+      : t("No successful response yet.");
+    const group = groups.get(`${text}|${note}`) ?? {
+      areas: [],
+      message: /[.!?…]$/.test(text) ? text : `${text}.`,
+      note,
+    };
+    group.areas.push(t(AREA_LABELS[area] ?? area));
+    groups.set(`${text}|${note}`, group);
+  }
+  return [...groups.values()];
+});
+
 function onApplyValues(values: string[]): void {
   dialogs.valueDraft.value = values;
   dialogs.applyValues();
@@ -111,15 +131,11 @@ function onSuggestValues(payload: {
             >
               <div class="alert-title">{{ t("Some service data could not be refreshed.") }}</div>
               <div
-                v-for="problem in notifications.problemList.value"
-                :key="problem.area"
+                v-for="problem in problemGroups"
+                :key="problem.message + problem.note"
                 class="alert-line"
               >
-                <strong>{{ t(AREA_LABELS[problem.area] ?? problem.area) }}:</strong> {{ tServer(problem.message) }}
-                <span v-if="core.lastUpdated.value[problem.area]">
-                  {{ t("Last successful refresh: {when}.", { when: core.formatDate(core.lastUpdated.value[problem.area]) }) }}
-                </span>
-                <span v-else> {{ t("No successful response yet.") }}</span>
+                <strong>{{ problem.areas.join(", ") }}:</strong> {{ problem.message }} {{ problem.note }}
               </div>
             </v-alert>
 

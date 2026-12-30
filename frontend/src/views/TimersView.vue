@@ -169,7 +169,8 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
       <AiSearch view="timers" :apply="timers.applyTimerFilters" />
       <FilterBar :active="activeFilters">
         <v-combobox
-          v-model="timers.timerTextFilter.value"
+          :model-value="timers.timerTextFilter.value || null"
+          @update:model-value="(value: string | null) => (timers.timerTextFilter.value = value ?? '')"
           :items="timers.timerTextSuggestionItems.value"
           :label="t('Title, subtitle or series')"
           clearable
@@ -233,7 +234,6 @@ const capColumns = computed<DataTableColumn<TimerMovieGroup>[]>(() => [
               icon="mdi-filter-remove-outline"
               variant="text"
               size="small"
-              :disabled="!timers.timerFilterActive.value"
               :title="t('Clear filters')"
               :aria-label="t('Clear filters')"
               @click="timers.clearTimerFilters()"

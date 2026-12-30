@@ -21,7 +21,7 @@ import { errorMessage, RATING_FILTER_OPTIONS } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { useRowSelection } from "../composables/useRowSelection";
 import AiSearch from "../components/AiSearch.vue";
-import { t } from "../i18n";
+import { t, tServer } from "../i18n";
 import type { MediathekPreset } from "../queryJump";
 import type { MediathekRow, MediathekSortField } from "../types";
 
@@ -437,7 +437,7 @@ onMounted(() => {
           </template>
         </SectionHeader>
       </div>
-      <v-alert v-if="error" type="warning" density="compact" class="ma-3">{{ error }}</v-alert>
+      <v-alert v-if="error" type="warning" density="compact" class="ma-3">{{ tServer(error) }}</v-alert>
       <v-alert v-if="warnings.length" type="info" density="compact" class="ma-3">
         {{
           t("Some search terms are not available in MediathekViewWeb: {terms}", {
@@ -446,6 +446,7 @@ onMounted(() => {
         }}
       </v-alert>
       <MediathekResultsTable
+        v-if="!error || rows.length"
         :rows="rows"
         :sort-field="sortField"
         :sort-descending="sortDescending"

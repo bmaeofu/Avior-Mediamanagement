@@ -102,14 +102,20 @@ function onPageChange(nextPage: number): void {
 
 <template>
   <div class="view-stack log-view">
-    <SubTabs v-model="section" :items="sections" :label="t('Log')" />
-    <ModelDiagnostics v-if="section === 'models' && core.session.value?.role === 'admin'" />
+    <ModelDiagnostics v-if="section === 'models' && core.session.value?.role === 'admin'">
+      <template #tabs>
+        <SubTabs v-model="section" :items="sections" :label="t('Log')" />
+      </template>
+    </ModelDiagnostics>
     <template v-else>
     <SectionHeader
       :title="t('Log')"
       :eyebrow="t('What the service noticed')"
       :help-text="t('Problems the service classified as ERROR, WARNING or INFO. Every entry names the place it is about: the button jumps to that row. The same lines are written to state/application.log.')"
     >
+      <template #tabs>
+        <SubTabs v-model="section" :items="sections" :label="t('Log')" />
+      </template>
       <template #actions>
         <StatusPill tone="error">{{ t("{count} errors", { count: log.logCounts.value.error ?? 0 }) }}</StatusPill>
         <StatusPill tone="warning">{{ t("{count} warnings", { count: log.logCounts.value.warning ?? 0 }) }}</StatusPill>
@@ -201,7 +207,7 @@ function onPageChange(nextPage: number): void {
     <v-card class="content-card table-card">
       <div class="table-card-header">
         <div class="table-card-title">
-          <h3>{{ t("ENTRIES") }}</h3>
+          <h3>{{ t("Entries") }}</h3>
           <StatusPill tone="neutral">{{ t("{count} entries", { count: log.logTotal.value }) }}</StatusPill>
         </div>
       </div>

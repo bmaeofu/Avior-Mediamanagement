@@ -28,6 +28,7 @@ import {
   ConfirmDialog,
   DataTable,
   RowActionBtn,
+  SectionHeader,
   StatusPill,
   type DataTableColumn,
   type StatusTone,
@@ -322,6 +323,14 @@ onMounted(load);
 
 <template>
   <div class="view-stack user-admin">
+    <SectionHeader :title="t('Accounts')">
+      <template #actions>
+        <v-btn variant="text" size="small" rounded="pill" prepend-icon="mdi-refresh" :loading="busy" @click="load">
+          {{ t("Reload") }}
+        </v-btn>
+      </template>
+    </SectionHeader>
+
     <div v-if="error || notice" class="alert-row">
       <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ tServer(error) }}</v-alert>
       <v-alert v-if="notice" type="success" variant="tonal" density="compact">{{ notice }}</v-alert>
@@ -330,12 +339,9 @@ onMounted(load);
     <v-card class="content-card table-card">
       <div class="table-card-header">
         <div class="table-card-title">
-          <h3>{{ t("Accounts") }}</h3>
+          <h3>{{ t("Entries") }}</h3>
           <StatusPill tone="neutral">{{ t("{count} entries", { count: users.length }) }}</StatusPill>
         </div>
-        <v-btn variant="text" size="small" rounded="pill" prepend-icon="mdi-refresh" :loading="busy" @click="load">
-          {{ t("Reload") }}
-        </v-btn>
       </div>
 
       <DataTable
