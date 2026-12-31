@@ -847,8 +847,9 @@ timer:
   reconciliation_interval_seconds: 300
   # IANA time zone used to interpret DVBMS EPG times and local schedules.
   timezone: Europe/Berlin
-  # Daily local start time for the automatic cycle (HH:MM); null uses the EPG-driven interval schedule.
-  schedule_at: '23:30'
+  # Full run at 23:30 and additional library scans every two hours, local time.
+  reconcile_cron: "30 23 * * *"
+  library_scan_cron: "0 */2 * * *"
 # Read-only Avior MongoDB used during reconciliation for exclusion lists and quality actions.
 avior_go:
   # MongoDB connection URL; unset disables automatic scheduling.
