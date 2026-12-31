@@ -69,6 +69,27 @@ describe("configuration editor helpers", () => {
     );
   });
 
+  it("clears blank cron fields without dropping the legacy full schedule", () => {
+    const parsed = parseConfigYaml(`
+server: {}
+quality: {}
+timer:
+  schedule_at: ["03:00"]
+  reconcile_cron: "  "
+  library_scan_cron: " */15 * * * * "
+`);
+    expect(parseConfigYaml(dumpConfig(parsed)).timer).toMatchObject({
+      schedule_at: ["03:00"],
+      reconcile_cron: null,
+      library_scan_cron: "*/15 * * * *",
+    });
+  });
+
+  it("rejects non-text schedules before applying YAML to the form", () => {
+    expect(() => parseConfigYaml("server: {}\nquality: {}\ntimer: {library_scan_cron: 5}"))
+      .toThrow(/library_scan_cron/);
+  });
+
   it("adds Avior MongoDB defaults when YAML omits them", () => {
     const parsed = parseConfigYaml("server:\n  base_url: http://dvbms:8089\nquality: {}\ntimer: {}\n");
 

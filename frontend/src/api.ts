@@ -299,6 +299,15 @@ export function saveConfig(yaml: string, revision?: string): Promise<SaveConfigR
   });
 }
 
+export function previewCron(expression: string, timezone: string, signal: AbortSignal) {
+  return request<{ next_run: string }>("/api/config/cron-preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ expression, timezone }),
+    signal,
+  });
+}
+
 export function reconcileNow(): Promise<StatusResponse> {
   return request("/api/reconcile", { method: "POST" });
 }

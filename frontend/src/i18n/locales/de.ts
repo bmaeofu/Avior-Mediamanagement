@@ -459,6 +459,19 @@ export const de: Record<string, string> = {
     "Speichern prüft und persistiert diese Richtlinie. Es startet kein Lauf; der nächste geplante Zyklus wendet sie an. Nur als App-verwaltet bestätigte Timer können bearbeitet oder entfernt werden.",
   "Scheduled timers": "Geplante Timer",
   "Scheduling defaults": "Planungsvorgaben",
+  Scheduling: "Zeitplanung",
+  "Full run (cron)": "Gesamtlauf (Cron)",
+  "Additional library scan (cron)": "Zusätzlicher Bibliotheksscan (Cron)",
+  "Each full run scans the library. If both schedules coincide, the library is scanned only once.":
+    "Jeder Gesamtlauf scannt die Medienbibliothek. Fallen beide Termine zusammen, wird sie nur einmal gescannt.",
+  "Cron: minute, hour, day of month, month, day of week. Example: 0 3 * * * runs daily at 03:00.":
+    "Cron: Minute, Stunde, Tag im Monat, Monat, Wochentag. Beispiel: 0 3 * * * startet täglich um 03:00 Uhr.",
+  "Blank: use schedule_at or the EPG interval.":
+    "Leer: Es gelten die Zeiten aus schedule_at oder das EPG-Intervall.",
+  "Blank: no additional scans.": "Leer: keine zusätzlichen Scans.",
+  "Checking schedule…": "Zeitplan wird geprüft…",
+  "Next run: {date} ({zone})": "Nächster Lauf: {date} ({zone})",
+  "Schedule preview unavailable.": "Vorschau des Zeitplans nicht verfügbar.",
   Search: "Suchen",
   Seconds: "Sekunden",
   Series: "Serien",

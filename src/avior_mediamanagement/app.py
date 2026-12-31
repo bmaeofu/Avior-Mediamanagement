@@ -273,6 +273,7 @@ from .config import (
     ShortPoolConfig,
     load_config,
     local_llm_policy,
+    next_cron_run,
 )
 from .domain import Channel, Decision, EpgEvent, TimerOptions, TimerRecord
 from .log_metadata import LogFacts
@@ -596,6 +597,11 @@ class MarkRequest(BaseModel):
     # None keeps the stored value, so one column can be toggled alone.
     watched: bool | None = None
     wanted: bool | None = None
+
+
+class CronPreview(BaseModel, extra="forbid"):
+    expression: str
+    timezone: str
 
 
 class ConfigUpdate(BaseModel):
@@ -1045,6 +1051,7 @@ class TimerApplication:
         self.epg_event_count: int = self.epg_store.count()
         self.llm = self._make_llm(self.config)
         self._lock = asyncio.Lock()
+        self._schedule_changed = asyncio.Event()
         # The outcome of the last cycle survives a restart, so the overview
         # shows when it ran and how it ended so it does not start at "not-run".
         # A state directory without that record has never reconciled, and the
@@ -1387,6 +1394,7 @@ class TimerApplication:
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
         mongo_changed = new_config.avior_go.mongo_url != self.config.avior_go.mongo_url
+        self._notify_schedule_change(new_config)
         self.config = new_config
         genres_module.configure(
             new_config.media.genre_rules, new_config.media.genre_keywords
@@ -1449,6 +1457,7 @@ class TimerApplication:
             config = load_config(self.config_path, self.environment)
             if config != self.config:
                 previous_config = self.config
+                self._notify_schedule_change(config)
                 self.config = config
                 if not self._injected_client and config.server != previous_config.server:
                     await self.client.close()
@@ -1524,11 +1533,10 @@ class TimerApplication:
             started = time.perf_counter()
             now = datetime.now(ZoneInfo(config.timer.timezone)).replace(tzinfo=None)
             interval = config.epg.refresh_interval_seconds
-            # A scheduled cycle is the only one of the day, so it triggers the
-            # EPG refresh: reconciling against yesterday's snapshot would plan
-            # timers for broadcasts that already changed.
+            # Explicit wall-clock schedules always plan against a fresh snapshot.
             stale = refresh_epg and (
-                config.timer.schedule_at is not None
+                config.timer.reconcile_cron is not None
+                or config.timer.schedule_at is not None
                 or self.epg_refreshed_at is None
                 or (now - self.epg_refreshed_at).total_seconds() >= interval
             )
@@ -1554,19 +1562,26 @@ class TimerApplication:
 
             self._phase("scan", f"{len(config.media.search_paths)} roots")
             started = time.perf_counter()
-            roots = [Path(path) for path in config.media.search_paths]
             if scan_library:
-                # A worker thread, because the walk is blocking I/O over the share:
-                # run in the event loop it froze every endpoint for its duration,
-                # and /api/status - the healthcheck - stopped answering. The health
-                # check then declared the container dead while it was busy working.
-                library = await asyncio.to_thread(
-                    self.library_scanner,
-                    roots,
-                    series_prefixes=config.media.series_prefixes,
-                    series_banners=config.media.series_banners,
-                    directory_cache=self.directory_cache,
-                )
+                # A standalone refresh must not race the walk or publish an older
+                # index while this cycle is saving its snapshot.
+                async with self._library_scan_lock:
+                    library = await asyncio.to_thread(
+                        self.library_scanner,
+                        [Path(path) for path in config.media.search_paths],
+                        series_prefixes=config.media.series_prefixes,
+                        series_banners=config.media.series_banners,
+                        directory_cache=self.directory_cache,
+                    )
+                    self._log_facts.clear()
+                    self.last_library = library
+                    self.last_library_count = len(library.movies)
+                    self.last_library_scanned_at = library.scanned_at
+                    await self._save_library(library)
+                    await asyncio.to_thread(
+                        self._write_json, self.directories_path, self.directory_cache
+                    )
+                    self.library_metadata_worker.set_library(library)
             else:
                 # A rule change does not touch the library: the index from the
                 # last cycle (or from the state file) answers the same question.
@@ -1584,18 +1599,6 @@ class TimerApplication:
             self.last_root_bytes = {
                 Path(root).as_posix(): size for root, size in library.root_bytes.items()
             }
-            if scan_library:
-                self._log_facts.clear()
-                self.last_library = library
-                self.last_library_count = len(library.movies)
-                self.last_library_scanned_at = library.scanned_at
-                # Written once per cycle: 17 MB, and it is what makes the library
-                # answerable immediately after a restart.
-                await self._save_library(library)
-                await asyncio.to_thread(
-                    self._write_json, self.directories_path, self.directory_cache
-                )
-                self.library_metadata_worker.set_library(library)
             if library.scan_errors:
                 raise RuntimeError("library scan incomplete: " + "; ".join(library.scan_errors))
 
@@ -1956,19 +1959,56 @@ class TimerApplication:
                 "failed": failed,
             }
 
-    async def run_scheduler(self) -> None:
-        """Reconcile on the configured clock, never on process start.
+    def _notify_schedule_change(self, config: AppConfig) -> None:
+        before, after = self.config.timer, config.timer
+        if (before.reconcile_cron != after.reconcile_cron
+                or before.library_scan_cron != after.library_scan_cron
+                or before.schedule_at != after.schedule_at
+                or before.timezone != after.timezone):
+            self._schedule_changed.set()
 
-        With a recorded run, the first cycle waits one interval like every later
-        one so deploys and container restarts do not reconcile DVBMS unasked.
-        Without one (a fresh state directory), the timer state is unknown, so
-        it reconciles at once.
-        """
-        delay = 0.0 if self.last_run_at is None else self.next_run_delay()
+    async def run_scheduler(self) -> None:
+        """Wait for the earlier deadline. A full cycle includes the library scan."""
+        fresh = self.last_run_at is None and not self.config.timer.reconcile_cron
+        full_due = None
         while True:
-            await asyncio.sleep(delay)
-            await self.reconcile_once()
-            delay = self.next_run_delay()
+            if self._schedule_changed.is_set():
+                self._schedule_changed.clear()
+                full_due = None
+                fresh = False
+            timer = self.config.timer
+            now = datetime.now(timezone.utc)
+            if full_due is None:
+                full_due = now.timestamp() + (0 if fresh else self.next_run_delay(now))
+                fresh = False
+            deadline = full_due
+            if timer.library_scan_cron:
+                scan = next_cron_run(timer.library_scan_cron, timer.timezone, now)
+                deadline = min(deadline, scan.timestamp())
+
+            delay = deadline - time.time()
+            if delay > 0:
+                try:
+                    async with asyncio.timeout(delay):
+                        await self._schedule_changed.wait()
+                    continue
+                except TimeoutError:
+                    pass
+            if self._schedule_changed.is_set() or time.time() < deadline:
+                continue
+            if deadline == full_due or time.time() >= full_due:
+                await self.reconcile_once()
+                full_due = None
+            elif not self._library_scan_lock.locked():
+                # Keep the original full deadline, even when scans are frequent
+                # or a source is temporarily unavailable.
+                try:
+                    await self.rescan_library()
+                except Exception as exc:
+                    self.log.record(
+                        "error", "library", f"Geplanter Bibliotheksscan fehlgeschlagen: {exc}",
+                        key="scheduled-library-scan",
+                    )
 
     async def run_finished_timer_cleanup(self) -> None:
         """Drop the service's own timers as soon as their window closes.
@@ -2008,37 +2048,23 @@ class TimerApplication:
                     key="finished-timers-error",
                 )
 
-    def next_run_delay(self) -> float:
-        """Seconds until the next automatic cycle.
-
-        With ``timer.schedule_at`` the cycle runs once a day at that time.
-        Otherwise the plan only changes when the EPG snapshot changes, so a
-        cycle waits for the next EPG refresh to avoid repeating an identical
-        plan on a fixed timer. ``timer.reconciliation_interval_seconds`` is the
-        floor and the retry delay: a failed cycle must not wait a full EPG
-        interval.
-        """
-        retry = float(self.config.timer.reconciliation_interval_seconds)
+    def next_run_delay(self, now: datetime | None = None) -> float:
+        """Seconds to the next full run, retaining the retry delay on failure."""
+        timer = self.config.timer
+        retry = float(timer.reconciliation_interval_seconds)
         if self.last_status == "error":
             return retry
-        scheduled = self._scheduled_delay()
-        if scheduled is not None:
-            return scheduled
+        now = now or datetime.now(timezone.utc)
+        if timer.reconcile_cron:
+            target = next_cron_run(timer.reconcile_cron, timer.timezone, now)
+            return target.timestamp() - now.timestamp()
+        local = now.astimezone(ZoneInfo(timer.timezone)).replace(tzinfo=None)
+        if timer.schedule_at is not None:
+            return seconds_until(local, timer.schedule_at)
         if self.epg_refreshed_at is None:
             return retry
-        due = self.epg_refreshed_at + timedelta(
-            seconds=self.config.epg.refresh_interval_seconds
-        )
-        now = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
-        return max(retry, (due - now).total_seconds())
-
-    def _scheduled_delay(self) -> float | None:
-        """Seconds until the configured daily time, None when none is set."""
-        moment = self.config.timer.schedule_at
-        if moment is None:
-            return None
-        now = datetime.now(ZoneInfo(self.config.timer.timezone)).replace(tzinfo=None)
-        return seconds_until(now, moment)
+        due = self.epg_refreshed_at + timedelta(seconds=self.config.epg.refresh_interval_seconds)
+        return max(retry, (due - local).total_seconds())
 
     def _phase(self, phase: str, detail: str = "") -> None:
         """Record the current stage and when it started."""
@@ -8144,6 +8170,14 @@ def create_app(
     async def get_config(response: Response):
         response.headers["X-Config-Revision"] = _config_revision(service.config_path)
         return service.public_config()
+
+    @app.post("/api/config/cron-preview")
+    def preview_cron(payload: CronPreview):
+        try:
+            target = next_cron_run(payload.expression, payload.timezone, datetime.now(timezone.utc))
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"next_run": target.isoformat()}
 
     @app.put("/api/config")
     async def put_config(update: ConfigUpdate):

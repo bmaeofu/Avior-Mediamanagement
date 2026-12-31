@@ -12,11 +12,15 @@ import {
   type DataTableColumn,
 } from "../components/ui";
 import { useAppState } from "../composables/useAppState";
+import { useCronPreview } from "../composables/useCronPreview";
 import { t, tServer } from "../i18n";
 import { regexAlternatives } from "../regexValues";
 import type { ChannelAvailability } from "../types";
 
 const { core, config, dialogs } = useAppState();
+const timezone = () => config.config.value?.timer.timezone;
+const fullRun = useCronPreview(() => config.config.value?.timer.reconcile_cron, timezone);
+const libraryScan = useCronPreview(() => config.config.value?.timer.library_scan_cron, timezone);
 
 // Read-only fields stay selectable and copyable; mouse and keyboard act alike.
 const fieldDefaults = computed(() => {
@@ -228,7 +232,10 @@ function conditionRows(value: unknown): number {
         <v-btn
           color="primary"
           prepend-icon="mdi-content-save-check-outline"
-          :disabled="!config.config.value || !config.configEditing.value"
+          :disabled="
+            !config.config.value || !config.configEditing.value ||
+            (!config.rawYamlActive.value && Boolean(fullRun.error || libraryScan.error))
+          "
           :loading="config.saving.value"
           @click="config.saveConfirmation.value = true"
         >
@@ -963,6 +970,15 @@ function conditionRows(value: unknown): number {
               density="compact"
               hide-details="auto"
             />
+          </div>
+        </v-card>
+
+        <v-card class="content-card" elevation="0">
+          <SectionHeader :level="3" :title="t('Scheduling')" />
+          <p class="muted small-note config-card-lead">
+            {{ t("Each full run scans the library. If both schedules coincide, the library is scanned only once.") }}
+          </p>
+          <div class="schedule-fields">
             <v-text-field
               v-model="config.config.value.timer.timezone"
               :label="t('IANA timezone')"
@@ -970,7 +986,28 @@ function conditionRows(value: unknown): number {
               density="compact"
               hide-details="auto"
             />
+            <v-text-field
+              v-model="config.config.value.timer.reconcile_cron"
+              :label="t('Full run (cron)')"
+              :hint="fullRun.hint || t('Blank: use schedule_at or the EPG interval.')"
+              :error-messages="fullRun.error"
+              persistent-hint
+              spellcheck="false"
+              density="compact"
+            />
+            <v-text-field
+              v-model="config.config.value.timer.library_scan_cron"
+              :label="t('Additional library scan (cron)')"
+              :hint="libraryScan.hint || t('Blank: no additional scans.')"
+              :error-messages="libraryScan.error"
+              persistent-hint
+              spellcheck="false"
+              density="compact"
+            />
           </div>
+          <p class="muted small-note config-card-note">
+            {{ t("Cron: minute, hour, day of month, month, day of week. Example: 0 3 * * * runs daily at 03:00.") }}
+          </p>
         </v-card>
 
       </div>
@@ -1117,6 +1154,13 @@ function conditionRows(value: unknown): number {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px 14px;
   margin-top: 6px;
+}
+
+.schedule-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start;
+  gap: 16px 14px;
 }
 
 .config-card-lead {

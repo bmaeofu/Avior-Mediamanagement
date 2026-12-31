@@ -69,6 +69,8 @@ export interface AppConfig {
     priority: number;
     after_process: string | null;
     reconciliation_interval_seconds: number;
+    reconcile_cron?: string | null;
+    library_scan_cron?: string | null;
     timezone: string;
   };
   // Housekeeping works on the share, not on /media: the pool folder DVBViewer
@@ -107,6 +109,14 @@ export function parseConfigYaml(source: string): AppConfig {
   const server = requireRecord(parsed.server, "server");
   const quality = requireRecord(parsed.quality, "quality");
   const timer = requireRecord(parsed.timer, "timer");
+  for (const key of ["reconcile_cron", "library_scan_cron"]) {
+    const value = timer[key];
+    if (value == null) continue;
+    if (typeof value !== "string") {
+      throw new Error(`Configuration section 'timer.${key}' must be a string or null.`);
+    }
+    timer[key] = value.trim() || null;
+  }
   const mediaValue = parsed.media ?? { search_paths: ["/media/tv", "/media/transcoded"] };
   const media = requireRecord(mediaValue, "media");
   if (!Array.isArray(media.search_paths) || media.search_paths.some((path) => typeof path !== "string")) {

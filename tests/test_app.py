@@ -3408,6 +3408,93 @@ def test_series_flag_is_decided_by_the_server_for_both_lists(tmp_path: Path) -> 
     assert timers.json()["managed"][0]["is_spielfilm"] is True
 
 
+def test_cron_preview_and_full_run_override(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    write_config(path, schedule_at="22:30")
+    client = FakeDvbms()
+    app = create_app(path, tmp_path / "state", client=client, library_scanner=empty_library,
+                     start_scheduler=False)
+    service = app.state.timer_service
+
+    async def run():
+        async with app.router.lifespan_context(app), httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as web:
+            preview = await web.post("/api/config/cron-preview", json={
+                "expression": "15 4 * * 1-5", "timezone": "Europe/Berlin",
+            })
+            moment = datetime.fromisoformat(preview.json()["next_run"])
+            assert (moment.hour, moment.minute) == (4, 15)
+            assert moment.weekday() < 5 and moment.utcoffset() is not None
+            for expression, zone in [("61 * * * *", "UTC"), ("* * * * *", "Unknown/Zone")]:
+                response = await web.post("/api/config/cron-preview", json={
+                    "expression": expression, "timezone": zone,
+                })
+                assert response.status_code == 422
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            config["timer"].update(reconcile_cron="15 4 * * 1-5", library_scan_cron="0 */2 * * *")
+            saved = await web.put("/api/config", json={"yaml": yaml.safe_dump(config)})
+            assert saved.status_code == 200
+            assert saved.json()["config"]["timer"]["library_scan_cron"] == "0 */2 * * *"
+            assert client.epg_reads == 0
+            now = datetime(2026, 12, 31, 4, 0, tzinfo=ZoneInfo("Europe/Berlin"))
+            assert service.next_run_delay(now) == 900
+            service.epg_refreshed_at = datetime.now(ZoneInfo("Europe/Berlin")).replace(tzinfo=None)
+            await service.reconcile_once()
+            assert client.epg_reads and service.last_library is not None
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("simultaneous", [True, False])
+def test_cron_scheduler_reloads_and_coalesces_scans(tmp_path, monkeypatch, simultaneous):
+    from avior_mediamanagement import app as module
+
+    path = tmp_path / "config.yaml"
+    write_config(path)
+    app = create_app(path, tmp_path / "state", client=FakeDvbms(), library_scanner=empty_library,
+                     start_scheduler=False)
+    service = app.state.timer_service
+    service.last_run_at = datetime.now(ZoneInfo("UTC"))
+    calls = []
+
+    async def run():
+        finished = asyncio.Event()
+
+        async def full():
+            calls.append("full")
+            finished.set()
+
+        async def scan():
+            calls.append("scan")
+            if len(calls) == 1:
+                raise OSError("share unavailable")
+
+        def occurrence(expression, zone, now):
+            # One scan before the full cycle, or both due at the same instant.
+            if expression == "0 * * * *" and not simultaneous:
+                return now + timedelta(seconds=1 if calls else 0.01)
+            return now + timedelta(seconds=0.04)
+
+        monkeypatch.setattr(module, "next_cron_run", occurrence)
+        monkeypatch.setattr(service, "reconcile_once", full)
+        monkeypatch.setattr(service, "rescan_library", scan)
+        task = asyncio.create_task(service.run_scheduler())
+        try:
+            await asyncio.sleep(0)
+            config = yaml.safe_load(path.read_text(encoding="utf-8"))
+            config["timer"].update(reconcile_cron="30 * * * *", library_scan_cron="0 * * * *")
+            await service.update_config(yaml.safe_dump(config))
+            await asyncio.wait_for(finished.wait(), timeout=2)
+            assert calls == (["full"] if simultaneous else ["scan", "full"])
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+    asyncio.run(run())
+
+
 def test_the_scheduler_waits_for_the_next_epg_refresh(tmp_path: Path) -> None:
     """A cycle follows an EPG refresh instead of repeating an identical plan."""
     config_path = tmp_path / "config.yaml"
@@ -3872,14 +3959,15 @@ def test_the_scheduler_does_not_reconcile_on_startup() -> None:
     calls: list[str] = []
 
     class Fake:
-        config = SimpleNamespace(timer=SimpleNamespace(reconciliation_interval_seconds=0.05))
+        config = SimpleNamespace(timer=SimpleNamespace(reconcile_cron=None, library_scan_cron=None))
+        _schedule_changed = asyncio.Event()
         last_run_at = datetime.now(ZoneInfo("Europe/Berlin"))
 
         async def reconcile_once(self):
             calls.append("reconciled")
             return {}
 
-        def next_run_delay(self) -> float:
+        def next_run_delay(self, now) -> float:
             return 0.05
 
     async def run():
@@ -4222,14 +4310,15 @@ def test_a_state_without_a_recorded_run_reconciles_at_once() -> None:
     calls: list[str] = []
 
     class Fake:
-        config = SimpleNamespace(timer=SimpleNamespace(reconciliation_interval_seconds=30.0))
+        config = SimpleNamespace(timer=SimpleNamespace(reconcile_cron=None, library_scan_cron=None))
+        _schedule_changed = asyncio.Event()
         last_run_at = None
 
         async def reconcile_once(self):
             calls.append("reconciled")
             return {}
 
-        def next_run_delay(self) -> float:
+        def next_run_delay(self, now) -> float:
             return 30.0
 
     async def run():

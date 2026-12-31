@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import time
+from datetime import UTC, datetime, time
 from pathlib import Path, PurePosixPath
 from threading import Lock
 from time import monotonic
@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 import yaml
+from croniter import CroniterBadDateError, croniter
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, SecretStr, ValidationError
-from pydantic import field_validator, model_validator
+from pydantic import ValidationInfo, field_validator, model_validator
 
 
 class ConfigError(ValueError):
@@ -433,6 +434,36 @@ class MetadataConfig(StrictModel):
     probe_window: MetadataProbeWindowConfig = MetadataProbeWindowConfig()
 
 
+def _timer_zone(name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError, TypeError):
+        raise ValueError("unknown IANA timezone") from None
+
+
+# Limit croniter to ordinary list items, ranges and steps. In particular its
+# random and hashed schedules cannot give a reliable next-run preview.
+_CRON_ITEM = re.compile(r"(?:\*|(?:[0-9]+|[a-zA-Z]{3})(?:-(?:[0-9]+|[a-zA-Z]{3}))?)(?:/[0-9]+)?")
+
+
+def next_cron_run(expression: str, timezone_name: str, now: datetime) -> datetime:
+    """Return the next occurrence strictly after now in the timer's local zone."""
+    if now.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    zone = _timer_zone(timezone_name)
+    fields = expression.split()
+    if len(fields) != 5 or any(
+        not _CRON_ITEM.fullmatch(item) for field in fields for item in field.split(",")
+    ):
+        raise ValueError("invalid five-field cron expression")
+    try:
+        return croniter(expression, now.astimezone(zone)).get_next(datetime)
+    except CroniterBadDateError:
+        raise ValueError("cron expression has no possible run date") from None
+    except (ValueError, OverflowError):
+        raise ValueError("invalid five-field cron expression") from None
+
+
 class TimerConfig(StrictModel):
     max_open_timers_per_movie: int = Field(ge=1)
     pre_minutes: int = Field(ge=0, le=1000)
@@ -472,6 +503,17 @@ class TimerConfig(StrictModel):
     # the EPG-driven schedule: a cycle waits for the next EPG refresh.
     schedule_at: time | None = None
     timezone: str = "Europe/Berlin"
+    reconcile_cron: str | None = None
+    library_scan_cron: str | None = None
+
+    @field_validator("reconcile_cron", "library_scan_cron")
+    @classmethod
+    def validate_cron(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if not value or not (expression := value.strip()):
+            return None
+        if "timezone" in info.data:
+            next_cron_run(expression, info.data["timezone"], datetime.now(UTC))
+        return expression
 
     @field_validator("schedule_at", mode="before")
     @classmethod
@@ -491,10 +533,7 @@ class TimerConfig(StrictModel):
     @field_validator("timezone")
     @classmethod
     def validate_timezone(cls, value: str) -> str:
-        try:
-            ZoneInfo(value)
-        except ZoneInfoNotFoundError as exc:
-            raise ValueError(f"unknown IANA timezone: {value}") from exc
+        _timer_zone(value)
         return value
 
 

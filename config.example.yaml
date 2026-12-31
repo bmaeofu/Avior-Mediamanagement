@@ -369,6 +369,11 @@ timer:
   # Daily start of the automatic cycle in `timezone` ("22:30"). Empty keeps
   # the EPG-driven schedule: a cycle waits for the next EPG refresh.
   schedule_at: "22:30"
+  # Optional five-field cron schedules in timer.timezone.
+  # Full runs include a library scan and override schedule_at, e.g. "0 4 * * *".
+  reconcile_cron: null
+  # Additional library-only scans, e.g. "0 */2 * * *". No timer changes.
+  library_scan_cron: null
   # Obsolete timers deleted at once. DVBMS rewrites its timer database per
   # delete (~0.8 s each), so four cut the cleanup time to about a third.
   # 1 restores the sequential behaviour.

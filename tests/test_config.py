@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -8,7 +9,7 @@ import httpx
 import pytest
 import yaml
 
-from avior_mediamanagement.config import ConfigError, load_config
+from avior_mediamanagement.config import ConfigError, load_config, next_cron_run
 
 
 def valid_config() -> dict:
@@ -143,6 +144,67 @@ def test_an_empty_schedule_keeps_the_epg_driven_cycle(tmp_path: Path) -> None:
     config = load_config(write_config(tmp_path, data), environ={})
 
     assert config.timer.schedule_at is None
+
+
+@pytest.mark.parametrize("blank", [None, "", "   "])
+def test_blank_crons_preserve_daily_schedule(tmp_path: Path, blank: str | None) -> None:
+    data = valid_config()
+    data["timer"].update(schedule_at="22:30", reconcile_cron=blank, library_scan_cron=blank)
+    timer = load_config(write_config(tmp_path, data), environ={}).timer
+    assert timer.schedule_at.isoformat() == "22:30:00"
+    assert timer.reconcile_cron is None
+    assert timer.library_scan_cron is None
+
+
+def test_independent_crons_are_loaded(tmp_path: Path) -> None:
+    data = valid_config()
+    data["timer"].update(reconcile_cron=" 30 4 * * MON-FRI ", library_scan_cron="*/15 * * * *")
+    timer = load_config(write_config(tmp_path, data), environ={}).timer
+    assert timer.reconcile_cron == "30 4 * * MON-FRI"
+    assert timer.library_scan_cron == "*/15 * * * *"
+
+
+@pytest.mark.parametrize("key", ["reconcile_cron", "library_scan_cron"])
+def test_impossible_cron_rejected_on_load(tmp_path: Path, key: str) -> None:
+    data = valid_config()
+    data["timer"][key] = "0 0 31 FEB *"
+    with pytest.raises(ConfigError, match=key):
+        load_config(write_config(tmp_path, data), environ={})
+
+
+@pytest.mark.parametrize(
+    "expression,now,expected",
+    [
+        ("*/15 8,12 * * MON-FRI", "2026-03-27T11:45Z", "2026-03-30T08:00:00+02:00"),
+        ("30 2 * * *", "2026-03-29T00:00Z", "2026-03-29T03:00:00+02:00"),
+        ("30 2 * * *", "2026-10-25T00:30Z", "2026-10-25T02:30:00+01:00"),
+        ("0 0 29 FEB *", "2026-01-01T00:00Z", "2028-02-29T00:00:00+01:00"),
+    ],
+)
+def test_next_cron_run_in_local_time(expression: str, now: str, expected: str) -> None:
+    run = next_cron_run(expression, "Europe/Berlin", datetime.fromisoformat(now))
+    assert run.isoformat() == expected
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "", "@daily", "* * * * * *", "* * * * * * 2027", "60 * * * *", "*/0 * * * *",
+        "R * * * *", "H/5 * * * *", "0 0 L * *", "0 0 * * MON#1", "0 0 ? * MON",
+        "0 0 31 2 *",
+    ],
+)
+def test_invalid_cron_returns_safe_error(expression: str) -> None:
+    with pytest.raises(ValueError, match="cron expression") as error:
+        next_cron_run(expression, "UTC", datetime(2026, 1, 1, tzinfo=UTC))
+    assert not expression or expression not in str(error.value)
+
+
+@pytest.mark.parametrize("zone", ["Unknown/NoSuchZone", "../private"])
+def test_cron_rejects_bad_timezone_without_echoing_input(zone: str) -> None:
+    with pytest.raises(ValueError, match="unknown IANA timezone") as error:
+        next_cron_run("* * * * *", zone, datetime(2026, 1, 1, tzinfo=UTC))
+    assert zone not in str(error.value)
 
 
 def test_a_broken_schedule_is_rejected(tmp_path: Path) -> None:

@@ -5,6 +5,9 @@ import type { Locale } from "../../i18n";
  * Covers planner reasons, timer actions, statuses, triggers, and English API errors.
  */
 export const serverDeFromEn: Record<string, string> = {
+  "unknown IANA timezone": "Unbekannte IANA-Zeitzone",
+  "invalid five-field cron expression": "Ungültiger Cron-Ausdruck. Bitte alle fünf Felder prüfen.",
+  "cron expression has no possible run date": "Für diesen Cron-Ausdruck gibt es keinen möglichen Termin.",
   // Planner / timer reasons
   "acceptable existing movie": "passende vorhandene Aufnahme",
   "existing copy quality is unknown": "Qualität der vorhandenen Kopie unbekannt",
