@@ -428,7 +428,9 @@ export const de: Record<string, string> = {
     "Die schreibgeschützten Collections `name_exclude` und `sub_exclude` (Feld `Name`) liefern die aktiven Dateinamensfilter.",
   "Read-only view. Editing is off; turning it on reloads the file from disk, so the form starts from the state that is really there.":
     "Schreibgeschützte Ansicht. Bearbeiten ist aus; das Einschalten lädt die Datei von der Platte neu, sodass das Formular vom tatsächlichen Stand ausgeht.",
-  "Reconcile interval (seconds)": "Abgleich-Intervall (Sekunden)",
+  "Timer reconciliation interval (seconds)": "Timer-Abgleich (Sekunden)",
+  "Compares planned recordings with DVBViewer timers. Minimum wait between EPG-driven runs and retry delay after errors. Does not change cron schedules.":
+    "Vergleicht geplante Aufnahmen mit den DVBViewer-Timern. Mindestabstand zwischen EPG-gesteuerten Läufen und Wartezeit nach Fehlern. Cron-Zeiten bleiben unverändert.",
   "Run full cycle": "Vollständigen Lauf starten",
   "Fetches the EPG, scans the library, applies the rules and writes the timers.":
     "Ruft das EPG ab, scannt die Bibliothek, wendet die Regeln an und schreibt die Timer.",
@@ -437,6 +439,9 @@ export const de: Record<string, string> = {
   Recorded: "Aufgenommen",
   "Recording folder": "Aufnahmeordner",
   "Recording format": "Aufnahmeformat",
+  "MPEG transport stream (TS)": "MPEG-Transportstrom (TS)",
+  "MPEG program stream (MPG)": "MPEG-Programmstrom (MPG)",
+  "Audio only": "Nur Audio",
   "Recursive search paths": "Rekursive Suchpfade",
   "Redundant foreign timers": "Überflüssige fremde Timer",
   "Remove duplicate timers": "Doppelte Timer entfernen",

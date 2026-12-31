@@ -80,7 +80,6 @@ export function isTermList(operator: string): boolean {
 
 export const RULE_DECISIONS = ["include", "exclude"] as const;
 export const RULE_MODES = ["any", "all"] as const;
-export const TIMER_FORMATS = [0, 1, 2] as const;
 
 export interface UseConfigStateDeps {
   notifications: AppNotifications;
@@ -496,7 +495,11 @@ export function useConfigState(deps: UseConfigStateDeps) {
     isTermList,
     ruleDecisions: RULE_DECISIONS,
     ruleModes: RULE_MODES,
-    timerFormats: TIMER_FORMATS,
+    timerFormats: computed(() => [
+      { value: 2, title: t("MPEG transport stream (TS)") },
+      { value: 1, title: t("MPEG program stream (MPG)") },
+      { value: 0, title: t("Audio only") },
+    ]),
 
     // Rules preview & search
     ruleMatches,

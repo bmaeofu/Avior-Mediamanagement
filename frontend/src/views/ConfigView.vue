@@ -951,13 +951,14 @@ function conditionRows(value: unknown): number {
             />
             <v-select
               v-model="config.config.value.timer.recording_format"
-              :items="[...config.timerFormats]"
+              :items="config.timerFormats.value"
               :label="t('Recording format')"
               density="compact"
               hide-details="auto"
             />
             <v-text-field
               v-model="config.config.value.timer.after_process"
+              class="align-self-start"
               :label="t('After-process command')"
               density="compact"
               hide-details="auto"
@@ -966,7 +967,9 @@ function conditionRows(value: unknown): number {
               v-model.number="config.config.value.timer.reconciliation_interval_seconds"
               type="number"
               min="30"
-              :label="t('Reconcile interval (seconds)')"
+              :label="t('Timer reconciliation interval (seconds)')"
+              :hint="t('Compares planned recordings with DVBViewer timers. Minimum wait between EPG-driven runs and retry delay after errors. Does not change cron schedules.')"
+              persistent-hint
               density="compact"
               hide-details="auto"
             />
