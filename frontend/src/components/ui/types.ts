@@ -23,6 +23,10 @@ export interface DataTableColumn<T = Record<string, unknown>> {
   /** Text column: takes the width the other columns leave over and wraps.
    *  Every other column is exactly as wide as its heading and content. */
   grow?: boolean;
+  /** Widest useful size of a `grow` column; the other columns share the rest. */
+  growMax?: string;
+  /** Wraps a list of values at every space, so one long list cannot widen the column. */
+  wrap?: boolean;
   /** Cap for a content-sized column; longer text wraps (default 22ch). */
   maxWidth?: string;
   /** Only for cells whose control has no width of its own, such as a select. */

@@ -311,6 +311,27 @@ th.dt-align-center,
   overflow-wrap: anywhere;
 }
 
+/* A list such as "Drama, Krimi, Thriller" is as wide as its longest word. */
+.dt-cell.dt-wrap > .dt-content {
+  width: min-content;
+}
+
+/* Spare width with a capped text column (growMax): that column is as wide as
+   its content up to the cap, and the other columns share what is left. */
+.dt-root[data-roomy] .dt-table thead tr:not(.dt-filter-row) th:not(.dt-grow),
+.dt-root[data-roomy] .dt-table tbody td.dt-cell:not(.dt-grow) {
+  width: auto;
+}
+
+.dt-root[data-roomy] .dt-table :is(th, td).dt-grow {
+  width: 1%;
+}
+
+.dt-root[data-roomy] .dt-grow > .dt-content {
+  width: max-content;
+  max-width: var(--dt-grow-max);
+}
+
 /* Paths are shown in full inside a table. */
 .dt-table td .path-badge__code {
   white-space: normal;

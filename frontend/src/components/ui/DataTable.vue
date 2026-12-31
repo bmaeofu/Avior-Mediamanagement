@@ -136,9 +136,17 @@ function fit(): void {
   const scroll = el?.querySelector<HTMLElement>(":scope > .dt-scroll");
   if (!el || !scroll || !el.clientWidth) return;
   fittedWidth = el.clientWidth;
+  delete el.dataset.roomy;
   for (let level = 0; level <= 4; level += 1) {
     el.dataset.fit = String(level);
-    if (scroll.scrollWidth <= scroll.clientWidth) return;
+    if (scroll.scrollWidth <= scroll.clientWidth) {
+      if (level < 4 && props.columns.some((col) => col.growMax)) {
+        // Spare width: the text column keeps its content size, the others share it.
+        el.dataset.roomy = "";
+        if (scroll.scrollWidth > scroll.clientWidth) delete el.dataset.roomy;
+      }
+      return;
+    }
   }
 }
 
@@ -163,7 +171,11 @@ function sortIconClass(col: DataTableColumn<T>): string {
 }
 
 function columnStyle(col: DataTableColumn<T>): Record<string, string> | undefined {
-  return col.minWidth ? { minWidth: col.minWidth } : undefined;
+  if (!col.minWidth && !col.growMax) return undefined;
+  return {
+    ...(col.minWidth ? { minWidth: col.minWidth } : {}),
+    ...(col.growMax ? { "--dt-grow-max": col.growMax } : {}),
+  };
 }
 
 function alignClasses(col: DataTableColumn<T>): Record<string, boolean> {
@@ -185,6 +197,7 @@ function cellClasses(col: DataTableColumn<T>): (string | Record<string, boolean>
       "dt-grow": Boolean(col.grow),
       "dt-num": Boolean(col.numeric),
       "dt-nowrap": Boolean(col.nowrap),
+      "dt-wrap": Boolean(col.wrap),
     },
   ];
 }
