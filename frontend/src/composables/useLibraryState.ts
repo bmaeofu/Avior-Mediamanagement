@@ -89,7 +89,7 @@ export const SORT_FIELD_LABELS: Record<LibrarySortField, string> = {
   rating: "Rating",
   status: "Status",
   imdb: "IMDb",
-  imdb_votes: "IMDb votes",
+  imdb_votes: "Votes",
   year: "Year",
 };
 

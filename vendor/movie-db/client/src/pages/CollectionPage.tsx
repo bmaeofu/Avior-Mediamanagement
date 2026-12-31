@@ -14,7 +14,7 @@ const ranges = {
   jahr: { label: "Jahr", min: 1888, max: 2100, step: 1 },
   tmdb: { label: "TMDb", min: 0, max: 10, step: 0.1 },
   imdb: { label: "IMDb", min: 0, max: 10, step: 0.1 },
-  imdb_stimmen: { label: "IMDb-Stimmen", min: 0, max: Number.MAX_SAFE_INTEGER, step: 1 },
+  imdb_stimmen: { label: "Stimmen", min: 0, max: Number.MAX_SAFE_INTEGER, step: 1 },
   rating: { label: "Benutzerwertung", min: 1, max: 5, step: 0.5 },
   runtime: { label: "Laufzeit", min: 0, max: 10080, step: 1 },
 };
@@ -144,8 +144,8 @@ export default function CollectionPage({ revision }: { revision: number }) {
     bewertung: t("Beste Bewertung"),
     tmdb_bewertung: t("Beste TMDb-Bewertung"),
     imdb_bewertung: t("Beste IMDb-Bewertung"),
-    imdb_stimmen_absteigend: t("Meiste IMDb-Stimmen"),
-    imdb_stimmen_aufsteigend: t("Wenigste IMDb-Stimmen"),
+    imdb_stimmen_absteigend: t("Meiste Stimmen"),
+    imdb_stimmen_aufsteigend: t("Wenigste Stimmen"),
     laufzeit_aufsteigend: t("Kürzeste Laufzeit"),
     laufzeit_absteigend: t("Längste Laufzeit"),
   };

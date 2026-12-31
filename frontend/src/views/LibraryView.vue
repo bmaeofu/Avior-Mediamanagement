@@ -133,7 +133,7 @@ const activeLibraryFilters = computed(() => {
     activeRange(t("Year"), library.libraryYearFrom, library.libraryYearTo, { more: true, after }),
     activeRange(t("Own rating"), library.libraryMinOwnRating, library.libraryMaxOwnRating, { more: true, after }),
     activeRange(t("IMDb"), library.libraryMinRating, library.libraryMaxRating, { more: true, after }),
-    activeRange(t("IMDb votes"), library.libraryMinVotes, library.libraryMaxVotes, { more: true, after }),
+    activeRange(t("Votes"), library.libraryMinVotes, library.libraryMaxVotes, { more: true, after }),
     activeRange(t("TMDB"), library.libraryMinTmdbRating, library.libraryMaxTmdbRating, { more: true, after }),
     activeValue(t("Log status"), library.libraryStatus, { text: (value) => tServer(value), more: true, after }),
   ]);
@@ -150,7 +150,7 @@ const activeSeriesFilters = computed(() => {
     activeRange(t("Episodes"), library.seriesCatalogMinEpisodes, library.seriesCatalogMaxEpisodes, { more: true, after }),
     activeRange(t("Seasons"), library.seriesCatalogMinSeasons, library.seriesCatalogMaxSeasons, { more: true, after }),
     activeRange(t("IMDb rating"), library.seriesCatalogImdbRatingFrom, library.seriesCatalogImdbRatingTo, { more: true, after }),
-    activeRange(t("IMDb votes"), library.seriesCatalogImdbVotesFrom, library.seriesCatalogImdbVotesTo, { more: true, after }),
+    activeRange(t("Votes"), library.seriesCatalogImdbVotesFrom, library.seriesCatalogImdbVotesTo, { more: true, after }),
     activeRange(t("User rating"), library.seriesCatalogUserRatingFrom, library.seriesCatalogUserRatingTo, { more: true, after }),
   ]);
 });
@@ -245,7 +245,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "rating", label: t("Rating"), numeric: true, align: "right" },
   { key: "status", label: t("Status") },
   { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
-  { key: "imdb_votes", label: t("IMDb votes"), numeric: true, align: "right", nowrap: true },
+  { key: "imdb_votes", label: t("Votes"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right" },
 ]);
@@ -311,7 +311,7 @@ const seriesCatalogColumns = computed<DataTableColumn<SeriesCatalogRow>[]>(() =>
   },
   {
     key: "imdb_votes",
-    label: t("IMDb votes"),
+    label: t("Votes"),
     numeric: true,
     align: "right",
   },
@@ -744,7 +744,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               "
             />
             <RangeFilterChip
-              :label="t('IMDb votes')"
+              :label="t('Votes')"
               kind="number"
               :min="0"
               :step="1"
@@ -1444,7 +1444,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               "
             />
             <RangeFilterChip
-              :label="t('IMDb votes')"
+              :label="t('Votes')"
               kind="number"
               :min="0"
               :step="1"

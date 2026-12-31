@@ -367,7 +367,7 @@ export function useOverviewState(deps: UseOverviewStateDeps) {
 
   const globalSortLabel = computed(() => {
     const field = globalSortField.value;
-    const label = t(field === "imdb_votes" ? "IMDb votes" : field);
+    const label = t(field === "imdb_votes" ? "Votes" : field);
     const order = globalSortDescending.value ? "descending" : "ascending";
     const count = `${globalMetadataPresentation.value.countsPartial ? "~" : ""}${globalTotal.value}`;
     if (!GLOBAL_SERVER_SORTED.includes(field)) {

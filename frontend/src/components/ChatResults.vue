@@ -29,7 +29,7 @@ const labels = computed<Record<string, string>>(() => ({
   season: t("Season"), episode_in_season: t("Episode"), number: t("Episode number"),
   first_aired: t("First broadcast"),
   recorded_at: t("Recorded"), duration_minutes: t("Length (min)"), runtime_minutes: t("Length (min)"),
-  imdb_rating: t("IMDb"), imdb_votes: t("IMDb votes"), tmdb_rating: t("TMDB"), my_rating: t("Rating"), my_status: t("Status"),
+  imdb_rating: t("IMDb"), imdb_votes: t("Votes"), tmdb_rating: t("TMDB"), my_rating: t("Rating"), my_status: t("Status"),
   genre: t("Genre"), genres: t("Genre"), content_genres: t("Genre"), types: t("Type"), media_type: t("Type"),
   log_status: t("Log status"), resolution: t("Resolution"), audio: t("Audio"), errors: t("Errors"), reason: t("Reason"),
   in_library: t("In the library"), episodes: t("Episodes"), seasons: t("Seasons"), count: t("Count"),

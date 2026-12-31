@@ -57,7 +57,7 @@ const activeFilters = computed(() => {
     activeRange(t("Year"), overview.globalYearFrom, overview.globalYearTo, { more: true, after }),
     activeRange(t("Own rating"), overview.globalMinOwnRating, overview.globalMaxOwnRating, { more: true, after }),
     activeRange(t("IMDb"), overview.globalMinRating, overview.globalMaxRating, { more: true, after }),
-    activeRange(t("IMDb votes"), overview.globalMinVotes, overview.globalMaxVotes, { more: true, after }),
+    activeRange(t("Votes"), overview.globalMinVotes, overview.globalMaxVotes, { more: true, after }),
     activeRange(t("TMDB"), overview.globalMinTmdbRating, overview.globalMaxTmdbRating, { more: true, after }),
   ]);
 });
@@ -169,7 +169,7 @@ const libraryColumns = computed<DataTableColumn<LibraryRow>[]>(() => [
   { key: "rating", label: t("Rating"), numeric: true, align: "right" },
   { key: "status", label: t("Status") },
   { key: "imdb", label: t("IMDb"), numeric: true, align: "right", nowrap: true },
-  { key: "imdb_votes", label: t("IMDb votes"), numeric: true, align: "right", nowrap: true },
+  { key: "imdb_votes", label: t("Votes"), numeric: true, align: "right", nowrap: true },
   { key: "log", label: t("Log") },
   { key: "errors", label: t("Errors"), numeric: true, align: "right", nowrap: true },
 ]);
@@ -548,7 +548,7 @@ function onMediathekSort(field: string): void {
             "
           />
           <RangeFilterChip
-            :label="t('IMDb votes')"
+            :label="t('Votes')"
             kind="number"
             :min="0"
             :step="1"

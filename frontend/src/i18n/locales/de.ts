@@ -929,7 +929,7 @@ export const de: Record<string, string> = {
   "User rating to": "Eigene Bewertung bis",
   "Fetch IMDb rating for this series": "IMDb-Bewertung für diese Serie laden",
   "Prefill series ratings": "Serien-Bewertungen vorbefüllen",
-  "IMDb votes": "IMDb-Stimmen",
+  "Votes": "Stimmen",
   "Fill missing IMDb votes": "Fehlende IMDb-Stimmen nachladen",
   "Fetch missing vote counts for series with cached IMDb ratings": "Fehlende Stimmenzahlen für Serien mit gespeicherter IMDb-Bewertung abrufen",
   "Filling IMDb votes {done}/{total}": "IMDb-Stimmen werden nachgeladen: {done}/{total}",

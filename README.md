@@ -227,7 +227,7 @@ For the latest episodes, choose first broadcast from the guide, first broadcast 
 
 For series queries, **IMDb** refers to the cached score for the series (0–10), not the median of your own episode ratings (1–5 stars). “IMDb > 7” excludes both 7.0 and series without a known score. Opening the Series tab from this result applies the same threshold.
 
-**IMDb votes** is a separate count. Chat shows it beside the IMDb score for films and series. Asking for the number of IMDb votes after a film or series search keeps the existing filters and order. Overview, Media Library (All and Series), the film database and AI search support inclusive vote ranges and sorting by vote count. A dash means unknown, not zero. Unknown counts are excluded by a vote range. For example, “IMDb over 7.5 and at least 50,000 votes” selects ratings from 7.6 and vote counts from 50,000.
+**IMDb votes** is a separate count, labelled **Votes** in column headings, filters and sorting. Chat shows it beside the IMDb score for films and series. Asking for the number of IMDb votes after a film or series search keeps the existing filters and order. Overview, Media Library (All and Series), the film database and AI search support inclusive vote ranges and sorting by vote count. A dash means unknown, not zero. Unknown counts are excluded by a vote range. For example, “IMDb over 7.5 and at least 50,000 votes” selects ratings from 7.6 and vote counts from 50,000.
 
 In **Film database → Add data**, admins can fetch missing IMDb votes for already rated films. This uses OMDb, preserves existing scores and known counts, and leaves unavailable counts unknown. After an update the main service synchronizes its local works copy. No library rescan is needed.
 
