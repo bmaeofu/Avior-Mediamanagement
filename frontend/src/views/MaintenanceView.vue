@@ -46,10 +46,12 @@ const loaded = ref(false);
 
 const filterKeys = [
   "path",
+  "txt_year",
   "year_diff",
   "plot_sim_score",
   "nfo_score",
   "nfo_score_type",
+  "video_runtime",
   "runtime_diff",
   "nfo_status",
   "nfo_recommendation",
@@ -87,10 +89,12 @@ const actionMessage = ref<string | null>(null);
 
 const columns = computed<DataTableColumn<ScrapeDiscrepancyRow>[]>(() => [
   { key: "path", label: t("Path"), grow: true, sortBy: (row) => row.path },
+  { key: "txt_year", label: t("TXT year"), sortBy: (row) => row.txt_year, numeric: true },
   { key: "year_diff", label: t("Year diff"), sortBy: (row) => row.year_diff, numeric: true },
   { key: "plot_sim_score", label: t("Plot similarity"), sortBy: (row) => row.plot_sim_score, numeric: true },
   { key: "nfo_score", label: t("NFO score"), sortBy: (row) => row.nfo_score, numeric: true },
   { key: "nfo_score_type", label: t("NFO score type"), sortBy: (row) => row.nfo_score_type },
+  { key: "video_runtime", label: t("Video runtime"), sortBy: (row) => row.video_runtime, numeric: true, nowrap: true },
   { key: "runtime_diff", label: t("Runtime diff"), sortBy: (row) => row.runtime_diff, numeric: true },
   { key: "nfo_status", label: t("NFO status"), grow: true, sortBy: (row) => row.nfo_status },
   { key: "nfo_recommendation", label: t("Recommendation"), sortBy: (row) => row.nfo_recommendation },
@@ -595,6 +599,10 @@ watch(filtersQuery, () => void loadDiscrepancies());
           <PathBadge :path="row.path" />
         </template>
 
+        <template #cell-video_runtime="{ row }">
+          <template v-if="row.video_runtime != null">{{ row.video_runtime }} min</template>
+          <span v-else class="dt-empty-val">-</span>
+        </template>
         <template #cell-nfo_status="{ row }">
           <span v-if="row.nfo_status" :title="row.nfo_status">{{ row.nfo_status }}</span>
           <span v-else class="dt-empty-val">-</span>
