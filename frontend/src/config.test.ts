@@ -90,6 +90,17 @@ timer:
       .toThrow(/library_scan_cron/);
   });
 
+  it("keeps the ffprobe window as quoted times and defaults to off", () => {
+    const base = "server: {}\nquality: {}\ntimer: {}\n";
+    expect(parseConfigYaml(base).metadata?.probe_window).toEqual({ enabled: false, start: null, end: null });
+
+    const window = "metadata: {probe_window: {enabled: true, start: '19:00', end: '23:59'}}\n";
+    const dumped = dumpConfig(parseConfigYaml(base + window));
+    // Unquoted, the server's YAML 1.1 parser would read 19:00 as the number 1140.
+    expect(dumped).toMatch(/start: ['"]19:00['"]/);
+    expect(parseConfigYaml(dumped).metadata?.probe_window).toEqual({ enabled: true, start: "19:00", end: "23:59" });
+  });
+
   it("adds Avior MongoDB defaults when YAML omits them", () => {
     const parsed = parseConfigYaml("server:\n  base_url: http://dvbms:8089\nquality: {}\ntimer: {}\n");
 

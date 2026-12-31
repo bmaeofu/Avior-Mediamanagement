@@ -23,6 +23,13 @@ const timezone = () => config.config.value?.timer.timezone;
 const fullRun = useCronPreview(() => config.config.value?.timer.reconcile_cron, timezone);
 const libraryScan = useCronPreview(() => config.config.value?.timer.library_scan_cron, timezone);
 
+const probeWindow = computed(() => config.config.value?.metadata?.probe_window);
+const probeTimeError = (value: string | null) =>
+  probeWindow.value?.enabled && !value ? t("Enter a time.") : "";
+const probeWindowInvalid = computed(() =>
+  Boolean(probeWindow.value && (probeTimeError(probeWindow.value.start) || probeTimeError(probeWindow.value.end))),
+);
+
 // Read-only fields stay selectable and copyable; mouse and keyboard act alike.
 const fieldDefaults = computed(() => {
   const readonly = !config.configEditing.value;
@@ -235,7 +242,7 @@ function conditionRows(value: unknown): number {
           prepend-icon="mdi-content-save-check-outline"
           :disabled="
             !config.config.value || !config.configEditing.value ||
-            (!config.rawYamlActive.value && Boolean(fullRun.error || libraryScan.error))
+            (!config.rawYamlActive.value && (Boolean(fullRun.error || libraryScan.error) || probeWindowInvalid))
           "
           :loading="config.saving.value"
           @click="config.saveConfirmation.value = true"
@@ -1029,6 +1036,45 @@ function conditionRows(value: unknown): number {
           </div>
           <p class="muted small-note config-card-note">
             {{ t("Cron: minute, hour, day of month, month, day of week. Example: 0 3 * * * runs daily at 03:00.") }}
+          </p>
+        </v-card>
+
+        <v-card v-if="probeWindow" class="content-card" elevation="0">
+          <SectionHeader :level="3" :title="t('Video analysis (ffprobe)')" />
+          <p class="muted small-note config-card-lead">
+            {{ t("After a scan, ffprobe briefly opens each new or changed library video once to read its resolution, audio and runtime. This can wake a sleeping disk. Videos already read are not opened again.") }}
+          </p>
+          <div class="schedule-fields">
+            <v-switch
+              v-model="probeWindow.enabled"
+              :label="t('Only within a time window')"
+              :disabled="!config.configEditing.value"
+              color="primary"
+              density="compact"
+              hide-details
+              inset
+            />
+            <v-text-field
+              v-model="probeWindow.start"
+              type="time"
+              :label="t('Window start')"
+              :error-messages="probeTimeError(probeWindow.start)"
+              persistent-placeholder
+              density="compact"
+              hide-details="auto"
+            />
+            <v-text-field
+              v-model="probeWindow.end"
+              type="time"
+              :label="t('Window end')"
+              :error-messages="probeTimeError(probeWindow.end)"
+              persistent-placeholder
+              density="compact"
+              hide-details="auto"
+            />
+          </div>
+          <p class="muted small-note config-card-note">
+            {{ t("Off (recommended): videos may be opened at any time. On: files first read outside the window never get their real runtime compared with the .nfo. An end before the start runs past midnight; equal times mean no restriction. Times use the time zone above.") }}
           </p>
         </v-card>
 

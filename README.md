@@ -406,13 +406,13 @@ Measured on the live installation, a full cycle takes 4 to 8 minutes, a replan t
 
 The array under `media.search_paths` should stay asleep. Only three operations touch it, and the rest runs from the library index, the metadata database, and the persistent sidecar cache (`library-metadata.sqlite`, keyed by path and mtime). The raw-content sidecar cache can be switched off with `SIDECAR_CACHE_ENABLED=false` when host-side global caching (cache pool plus Folder Caching) already keeps sidecars off the array; the extracted metadata index remains active either way. `ffprobe` is the only automatic path that opens a video file from the array. It reads the stream and format information, not the whole video, once per new or changed file in two cases: resolution, audio or length is missing, or the `.nfo` states a runtime to compare with the real one. Unchanged files that are already indexed are not opened again.
 
-To confine that access to a maintenance window, add this to `config.yaml`:
+To confine that access to a maintenance window, use **Configuration > Video analysis (ffprobe)** or set it in `config.yaml`:
 
 ```yaml
 metadata:
   probe_window:
     enabled: true
-    start: "19:00"   # default when omitted
+    start: "19:00"   # start and end are required when enabled
     end: "22:30"     # exclusive: exactly 22:30 is outside
 ```
 

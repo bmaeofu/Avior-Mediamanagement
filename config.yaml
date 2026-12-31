@@ -858,6 +858,16 @@ avior_go:
   database: Avior
   # MongoDB connection timeout in seconds.
   timeout_seconds: 10
+# Reading resolution, audio and runtime from library videos.
+metadata:
+  # Time window for ffprobe, which opens each new or changed video once and can wake a sleeping disk.
+  probe_window:
+    # false: at any time. true: only between start and end; files first read outside the window keep no real runtime for the .nfo comparison.
+    enabled: false
+    # Start in timer.timezone (HH:MM); required when enabled.
+    start: "19:00"
+    # End, exclusive. Earlier than start: the window crosses midnight. Same as start: no restriction.
+    end: "23:59"
 # Housekeeping for recording pool folders; files are moved, never deleted.
 maintenance:
   # Short recordings: compare actual duration with the planned slot in the .txt file. Each entry becomes a task card.

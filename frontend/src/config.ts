@@ -73,6 +73,10 @@ export interface AppConfig {
     library_scan_cron?: string | null;
     timezone: string;
   };
+  // When ffprobe may open library videos; off means at any time.
+  metadata?: {
+    probe_window: { enabled: boolean; start: string | null; end: string | null };
+  };
   // Housekeeping works on the share, not on /media: the pool folder DVBViewer
   // writes into and the folder a redundant recording is moved to.
   maintenance?: {
@@ -146,9 +150,15 @@ export function parseConfigYaml(source: string): AppConfig {
   if (typeof timeoutSeconds !== "number" || !Number.isFinite(timeoutSeconds) || timeoutSeconds < 1) {
     throw new Error("Configuration section 'avior_go.timeout_seconds' must be a positive number.");
   }
+  const metadata = requireRecord(parsed.metadata ?? {}, "metadata");
+  const probeWindow = requireRecord(metadata.probe_window ?? {}, "metadata.probe_window");
   return {
     ...parsed,
     server,
+    metadata: {
+      ...metadata,
+      probe_window: { enabled: false, start: null, end: null, ...probeWindow },
+    },
     // Keep every other media key (such as series_prefixes and series_banners)
     // intact across GUI saves.
     media: { ...media, search_paths: media.search_paths as string[] },

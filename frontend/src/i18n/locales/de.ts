@@ -467,6 +467,15 @@ export const de: Record<string, string> = {
   Scheduling: "Zeitplanung",
   "Full run (cron)": "Gesamtlauf (Cron)",
   "In words": "Per Text",
+  "Video analysis (ffprobe)": "Videoanalyse (ffprobe)",
+  "After a scan, ffprobe briefly opens each new or changed library video once to read its resolution, audio and runtime. This can wake a sleeping disk. Videos already read are not opened again.":
+    "Nach einem Scan öffnet ffprobe neue oder geänderte Videos der Bibliothek einmal kurz, um Auflösung, Ton und Laufzeit zu lesen. Das kann eine schlafende Festplatte wecken. Bereits gelesene Videos werden nicht erneut geöffnet.",
+  "Only within a time window": "Nur im Zeitfenster",
+  "Window start": "Beginn",
+  "Window end": "Ende",
+  "Enter a time.": "Bitte eine Uhrzeit eingeben.",
+  "Off (recommended): videos may be opened at any time. On: files first read outside the window never get their real runtime compared with the .nfo. An end before the start runs past midnight; equal times mean no restriction. Times use the time zone above.":
+    "Aus (empfohlen): Videos dürfen jederzeit geöffnet werden. Ein: Für Dateien, die außerhalb des Fensters zuerst erfasst werden, entfällt der Vergleich der echten Laufzeit mit der .nfo dauerhaft. Liegt das Ende vor dem Beginn, geht das Fenster über Mitternacht. Gleiche Zeiten bedeuten keine Einschränkung. Es gilt die oben eingestellte Zeitzone.",
   "Describe schedule in words: {target}": "Zeitplan per Text beschreiben: {target}",
   "When should it run?": "Wann soll es laufen?",
   "Every two hours, or at 04:00": "Alle zwei Stunden oder um 04:00 Uhr",
