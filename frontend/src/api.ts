@@ -308,6 +308,14 @@ export function previewCron(expression: string, timezone: string, signal: AbortS
   });
 }
 
+export function suggestCron(description: string, timezone: string) {
+  return request<{ expression: string; next_runs: string[] }>("/api/config/cron-suggest", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ description, timezone }),
+  });
+}
+
 export function reconcileNow(): Promise<StatusResponse> {
   return request("/api/reconcile", { method: "POST" });
 }

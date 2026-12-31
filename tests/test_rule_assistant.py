@@ -137,3 +137,21 @@ def test_service_regex_checks_negative_examples_and_uses_task_defaults(web, monk
     assert sent[0]["model"] == "regex-0"
     assert "temperature" not in sent[0] and "max_tokens" not in sent[0]
     assert "options" not in sent[0] and "keep_alive" not in sent[0]
+
+
+def test_cron_text_becomes_a_checked_expression_without_saving(web, monkeypatch, tmp_path):
+    model = AsyncMock(side_effect=['{"cron":"0 25 * * *"}', '```json\n{"cron":"0 */2 * * *"}\n```'])
+    monkeypatch.setattr(chat, "json_content", model)
+    before = (tmp_path / "config.yaml").read_bytes()
+    body = {"description": "alle zwei Stunden", "timezone": "Europe/Berlin"}
+    result = web.post("/api/config/cron-suggest", json=body)
+    assert result.status_code == 200, result.text
+    assert result.json()["expression"] == "0 */2 * * *"
+    assert len(set(result.json()["next_runs"])) == 3
+    assert (tmp_path / "config.yaml").read_bytes() == before
+
+    monkeypatch.setattr(chat, "json_content", AsyncMock(return_value="{}"))
+    assert web.post("/api/config/cron-suggest", json=body).status_code == 502
+    assert web.post("/api/config/cron-suggest", json={**body, "timezone": "Nope"}).status_code == 422
+    monkeypatch.setattr(AuthService, "current_user", lambda *_: SimpleNamespace(role="user_ti", source="oidc"))
+    assert web.post("/api/config/cron-suggest", json=body).status_code == 403

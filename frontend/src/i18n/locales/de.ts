@@ -466,6 +466,16 @@ export const de: Record<string, string> = {
   "Scheduling defaults": "Planungsvorgaben",
   Scheduling: "Zeitplanung",
   "Full run (cron)": "Gesamtlauf (Cron)",
+  "In words": "Per Text",
+  "Describe schedule in words: {target}": "Zeitplan per Text beschreiben: {target}",
+  "When should it run?": "Wann soll es laufen?",
+  "Every two hours, or at 04:00": "Alle zwei Stunden oder um 04:00 Uhr",
+  "Convert to cron": "In Cron umwandeln",
+  "Next runs ({zone}):": "Nächste Termine ({zone}):",
+  "Nothing is saved until you save the configuration.": "Gespeichert wird erst mit der Konfiguration.",
+  "Describe the schedule first.": "Bitte zuerst den Zeitplan beschreiben.",
+  "This cannot be expressed as one cron schedule. Try a simpler description.":
+    "Das lässt sich nicht als ein Cron-Zeitplan ausdrücken. Bitte einfacher beschreiben.",
   "Additional library scan (cron)": "Zusätzlicher Bibliotheksscan (Cron)",
   "Each full run scans the library. If both schedules coincide, the library is scanned only once.":
     "Jeder Gesamtlauf scannt die Medienbibliothek. Fallen beide Termine zusammen, wird sie nur einmal gescannt.",

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import CronAssistant from "../components/CronAssistant.vue";
 import RuleAssistant from "../components/RuleAssistant.vue";
 import type { FilmRule } from "../config";
 import {
@@ -996,8 +997,17 @@ function conditionRows(value: unknown): number {
               :error-messages="fullRun.error"
               persistent-hint
               spellcheck="false"
+              persistent-placeholder
               density="compact"
-            />
+            >
+              <template v-if="canSuggestRule" #append-inner>
+                <CronAssistant
+                  :target="t('Full run (cron)')"
+                  :timezone="config.config.value.timer.timezone"
+                  @accept="config.config.value.timer.reconcile_cron = $event"
+                />
+              </template>
+            </v-text-field>
             <v-text-field
               v-model="config.config.value.timer.library_scan_cron"
               :label="t('Additional library scan (cron)')"
@@ -1005,8 +1015,17 @@ function conditionRows(value: unknown): number {
               :error-messages="libraryScan.error"
               persistent-hint
               spellcheck="false"
+              persistent-placeholder
               density="compact"
-            />
+            >
+              <template v-if="canSuggestRule" #append-inner>
+                <CronAssistant
+                  :target="t('Additional library scan (cron)')"
+                  :timezone="config.config.value.timer.timezone"
+                  @accept="config.config.value.timer.library_scan_cron = $event"
+                />
+              </template>
+            </v-text-field>
           </div>
           <p class="muted small-note config-card-note">
             {{ t("Cron: minute, hour, day of month, month, day of week. Example: 0 3 * * * runs daily at 03:00.") }}
