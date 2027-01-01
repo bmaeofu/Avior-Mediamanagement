@@ -474,7 +474,6 @@ def build_plan(service, base, timeout_seconds: int) -> list[dict[str, Any]]:
                 "timeout_seconds": int(timeout_seconds),
                 "paths": dedup_paths,
                 "hints": hints,
-                "all_paths": all_paths,
                 "local_results": local_results,
                 "state": "planned" if dedup_paths else "done",
                 "post_attempted": False,
@@ -537,11 +536,22 @@ class EpisodePrefillRunner:
                 logging.getLogger(__name__).exception("episode prefill state could not be saved")
 
     @staticmethod
+    def _all_paths(job: Mapping[str, Any]) -> list[str]:
+        saved = job.get("all_paths")
+        if isinstance(saved, list) and saved:
+            return [str(path) for path in saved]
+        return [
+            str(item.get("path"))
+            for item in (job.get("local_results") or [])
+            if item.get("path")
+        ] + [str(path) for path in (job.get("paths") or [])]
+
+    @staticmethod
     def _recount_locked(state: dict[str, Any]) -> None:
         results: list[dict[str, Any]] = []
         total = done = applied = skipped = failed = 0
         for job in state.get("series_jobs") or []:
-            all_paths = list(job.get("all_paths") or [])
+            all_paths = EpisodePrefillRunner._all_paths(job)
             expected = set(all_paths)
             result_map: dict[str, dict[str, Any]] = {}
             for item in job.get("local_results") or []:
@@ -587,26 +597,8 @@ class EpisodePrefillRunner:
     def public_status(self) -> dict[str, Any]:
         with self._lock:
             self._recount_locked(self.state)
-            jobs = []
-            for job in self.state.get("series_jobs") or []:
-                results = list(job.get("local_results") or []) + list(
-                    job.get("dedup_results") or []
-                )
-                jobs.append(
-                    {
-                        "key": job.get("key"),
-                        "name": job.get("name"),
-                        "client_job_id": job.get("client_job_id"),
-                        "state": job.get("state"),
-                        "paths": list(job.get("paths") or []),
-                        "done": len(results),
-                        "total": len(job.get("all_paths") or []),
-                        "applied": sum(1 for r in results if r.get("status") == "applied"),
-                        "skipped": sum(1 for r in results if r.get("status") == "skipped"),
-                        "failed": sum(1 for r in results if r.get("status") == "failed"),
-                        "error": job.get("error"),
-                    }
-                )
+            # Keep the polling response small: the worker stores full plans and
+            # per-episode results durably, but the status card only needs totals.
             return {
                 "running": bool(self.state.get("running")),
                 "phase": self.state.get("phase"),
@@ -624,8 +616,6 @@ class EpisodePrefillRunner:
                 "pending_afterworks": self._public_pending_locked(),
                 "provider_notices": list(self.state.get("provider_notices") or []),
                 "client_job_id": self.state.get("client_job_id"),
-                "results": copy.deepcopy(self.state.get("results") or []),
-                "series_jobs": jobs,
             }
 
     # --- query helpers ----------------------------------------------------
@@ -1001,10 +991,16 @@ class EpisodePrefillRunner:
                     self._save_locked()
                 return "cancelled"
             with self._lock:
+                changed = (
+                    not job.get("post_attempted")
+                    or job.get("state") != "submitting"
+                    or self.state.get("client_job_id") != job_id
+                )
                 job["post_attempted"] = True
                 job["state"] = "submitting"
                 self.state["client_job_id"] = job_id
-                self._save_locked()
+                if changed:
+                    self._save_locked()
             try:
                 scrape_rescrape.submit_episode_prefill(env, payload)
             except scrape_rescrape.SelectionError as exc:
@@ -1162,22 +1158,36 @@ class EpisodePrefillRunner:
                 )
 
     def _adopt_status(self, job: dict[str, Any], status: dict[str, Any]) -> bool:
+        new_results = [dict(result) for result in status.get("results") or []]
+        changed = False
         with self._lock:
-            job["dedup_results"] = [dict(result) for result in status.get("results") or []]
+            if job.get("dedup_results") != new_results:
+                job["dedup_results"] = new_results
+                changed = True
             notices = list(job.get("provider_notices") or [])
+            state_notices = self.state.setdefault("provider_notices", [])
             for notice in status.get("provider_notices") or []:
                 if notice not in notices:
                     notices.append(notice)
-                if notice not in self.state.setdefault("provider_notices", []):
-                    self.state["provider_notices"].append(notice)
+                    changed = True
+                if notice not in state_notices:
+                    state_notices.append(notice)
+                    changed = True
             job["provider_notices"] = notices
-            if status.get("current"):
-                self.state["current_episode"] = status["current"]
-            if status.get("error"):
+            current = status.get("current")
+            if current and self.state.get("current_episode") != current:
+                self.state["current_episode"] = current
+                changed = True
+            if status.get("error") and job.get("error") != status["error"]:
                 job["error"] = status["error"]
+                changed = True
             if status.get("cancelled"):
-                job["cancelled"] = True
-                self.state["cancelled"] = True
+                if not job.get("cancelled"):
+                    job["cancelled"] = True
+                    changed = True
+                if not self.state.get("cancelled"):
+                    self.state["cancelled"] = True
+                    changed = True
             refreshed = set(job.get("refreshed_paths") or [])
             new_applied = [
                 str(result.get("path"))
@@ -1186,14 +1196,17 @@ class EpisodePrefillRunner:
                 and result.get("path")
                 and str(result.get("path")) not in refreshed
             ]
-            self._recount_locked(self.state)
-            self._save_locked()
+            if changed:
+                self._recount_locked(self.state)
+                self._save_locked()
         for path in new_applied:
             self._mark_refreshed(job, path)
         with self._lock:
+            pending_before = copy.deepcopy(self.state.get("pending_afterworks") or [])
             self._sync_dedup_afterworks_locked(job, status)
-            self._recount_locked(self.state)
-            self._save_locked()
+            if self.state.get("pending_afterworks") != pending_before:
+                self._recount_locked(self.state)
+                self._save_locked()
             return bool(status.get("running"))
 
     def _consume_and_poll(self, job: dict[str, Any], status: dict[str, Any]) -> str:
@@ -1224,12 +1237,20 @@ class EpisodePrefillRunner:
                     return "cancelled"
                 return "done"
             with self._lock:
+                changed = (
+                    job.get("state") != "polling"
+                    or not self.state.get("running")
+                    or self.state.get("phase") != "running"
+                    or self.state.get("current_series") != job.get("name")
+                    or self.state.get("current_episode") != status.get("current")
+                )
                 job["state"] = "polling"
                 self.state["running"] = True
                 self.state["phase"] = "running"
                 self.state["current_series"] = job.get("name")
                 self.state["current_episode"] = status.get("current")
-                self._save_locked()
+                if changed:
+                    self._save_locked()
             if self._cancel_requested() and not job.get("cancel_sent"):
                 try:
                     scrape_rescrape.cancel_episode_prefill(env, job_id)

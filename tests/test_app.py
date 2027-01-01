@@ -8006,6 +8006,44 @@ def test_episode_prefill_candidates_require_recognized_serien_krimi_roots() -> N
     assert _episode_prefill_candidates(catalog) == [("alpha", "Alpha"), ("zeta", "Zeta")]
 
 
+def test_episode_prefill_status_payload_omits_plan_and_only_saves_changes(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from avior_mediamanagement.episode_prefill import EpisodePrefillRunner
+
+    runner = EpisodePrefillRunner(
+        SimpleNamespace(state_dir=tmp_path, environment={}), lambda _paths: None
+    )
+    paths = [f"/media/tv/SerienHD/Series/Episode {index}.mkv" for index in range(20000)]
+    job = {
+        "key": "series", "name": "Series", "client_job_id": "job",
+        "series_name": "Series", "timeout_seconds": 60,
+        "paths": paths, "hints": {}, "local_results": [], "dedup_results": [],
+        "state": "polling", "post_attempted": True, "accepted": True,
+        "cancel_sent": False, "refreshed_paths": [], "error": None,
+        "cancelled": False, "provider_notices": [],
+    }
+    runner.state.update(
+        running=True, phase="running", client_job_id="job", total=len(paths),
+        series_jobs=[job],
+    )
+    status = runner.public_status()
+    assert "series_jobs" not in status and "results" not in status
+    writes: list[int] = []
+    original = runner._save_locked
+    runner._save_locked = lambda: writes.append(1) or original()  # type: ignore[method-assign]
+    dedup_status = {
+        "results": [{"path": paths[0], "status": "skipped", "reason": "season_unknown"}],
+        "current": paths[1], "running": True,
+    }
+    runner._adopt_status(job, dedup_status)
+    first = len(writes)
+    assert first > 0
+    for _ in range(10):
+        runner._adopt_status(job, dedup_status)
+    assert len(writes) == first
+
+
 def test_episode_prefill_endpoints_require_admin_and_index(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 
@@ -8123,7 +8161,9 @@ def test_episode_prefill_target_selection_hints_payload_and_counts(tmp_path: Pat
             movie_root.as_posix(): {"season": 1, "episode": 3},
             guide_path.as_posix(): {"season": 2, "episode": 6},
         }
-        by_path = {item["path"]: item for item in status["results"]}
+        assert "results" not in status and "series_jobs" not in status
+        saved = json.loads((tmp_path / "state" / "episode-prefill.json").read_text(encoding="utf-8"))
+        by_path = {item["path"]: item for item in saved["results"]}
         assert by_path[broken.as_posix()]["status"] == "skipped"
         assert by_path[broken.as_posix()]["reason"] == "nfo_not_preservable"
         assert by_path[missing_file.as_posix()]["reason"] == "missing_file"

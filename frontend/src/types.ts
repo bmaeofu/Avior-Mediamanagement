@@ -511,14 +511,6 @@ export interface EpisodePrefillAfterwork {
   attempts: number;
 }
 
-export interface EpisodePrefillResult {
-  path: string;
-  status: "applied" | "skipped" | "failed" | string;
-  reason?: string | null;
-  pending_afterworks?: EpisodePrefillAfterwork[];
-  error?: string | null;
-}
-
 export interface EpisodePrefillStatus {
   running: boolean;
   phase: EpisodePrefillPhase | null;
@@ -536,7 +528,6 @@ export interface EpisodePrefillStatus {
   pending_afterworks: EpisodePrefillAfterwork[];
   provider_notices: string[];
   client_job_id?: string | null;
-  results?: EpisodePrefillResult[];
 }
 
 export interface SeriesRatingSuggestionsResponse {
