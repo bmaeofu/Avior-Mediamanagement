@@ -149,7 +149,9 @@ Schreiboperation geprüft.
 
 Im Kopfbereich von **Medienbibliothek → Serien** erhalten Administratoren
 neben **„Serien-Bewertungen vorbefüllen“** den neuen Button
-**„Episoden-Zuordnungen vorbefüllen“**.
+**„Staffel/Episoden automatisch zuordnen“**. Der Name grenzt die Aktion von
+**„Staffel/Episoden Info laden“** ab: Dieses lädt nur den Episodenguide, während
+der neue Button fehlende Staffel-/Folgen-Identitäten in NFOs ergänzt.
 
 - Während des Laufs zeigt die Oberfläche Fortschritt und Zähler für
   geprüfte, automatisch zugeordnete, übersprungene und fehlgeschlagene
