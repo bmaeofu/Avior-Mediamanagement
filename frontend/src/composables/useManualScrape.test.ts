@@ -6,7 +6,7 @@ import type { ScrapeCandidate } from "../types";
 const movie: ScrapeCandidate = {
   id: "film", kind: "movie", title: "A", original_title: null, year: 2020, runtime: 91,
   plot: null, cast: [], countries: [], tmdb_id: 3, imdb_id: null, series_title: null,
-  season: null, episode: null, seasons: [], score: 9, fit: null, reason: null,
+  season: null, episode: null, seasons: [], score: 9, plot_sim_score: 0.82, fit: null, reason: null,
 };
 const preview = {
   session: "s", path: "a.mkv", running: false, stage: "done", view: "titles", candidates: [movie],
@@ -30,8 +30,8 @@ afterEach(() => {
 
 describe("ManualScrapeDialog", () => {
   it("sorts equal scores by fit, sorts numbers both ways and keeps missing values last", async () => {
-    const { dialog } = setup([movie, { ...movie, id: "b", score: null },
-      { ...movie, id: "c", fit: 0 }, { ...movie, id: "d", score: 10 }]);
+    const { dialog } = setup([movie, { ...movie, id: "b", score: null, plot_sim_score: null },
+      { ...movie, id: "c", fit: 0, plot_sim_score: 0 }, { ...movie, id: "d", score: 10, plot_sim_score: 0.95 }]);
     await dialog.open(["a.mkv"]);
     const sort = useTableSort(() => dialog.rows, { columns: () => dialog.columns, initialKey: "score", initialDesc: true });
     const order = () => sort.sortedRows.value.map(row => row.id);
@@ -40,6 +40,11 @@ describe("ManualScrapeDialog", () => {
     expect(order().at(-1)).toBe("b");
     expect(order()[2]).toBe("d");
     expect(dialog.canApply).toBe(false);
+    expect(dialog.columns.some(column => column.key === "plot_sim_score" && column.numeric)).toBe(true);
+    sort.toggleSort("plot_sim_score");
+    expect(order()).toEqual(["c", "film", "d", "b"]);
+    sort.toggleSort("plot_sim_score");
+    expect(order()).toEqual(["d", "film", "c", "b"]);
   });
 
   it("does not write series and requests only the chosen season, including specials", async () => {

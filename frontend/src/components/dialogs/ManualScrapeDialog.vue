@@ -63,6 +63,7 @@ const selection = computed(() => {
             <p v-if="candidate.original_title && candidate.original_title !== candidate.title">{{ t("Original title") }}: {{ candidate.original_title }}</p>
             <p v-if="candidate.countries.length">{{ t("Countries") }}: {{ candidate.countries.join(", ") }}</p>
             <p v-if="candidate.cast.length">{{ t("Cast") }}: {{ candidate.cast.join(", ") }}</p>
+            <p>{{ t("Plot similarity") }}: {{ candidate.plot_sim_score ?? "–" }}</p>
             <p v-if="candidate.plot">{{ candidate.plot }}</p>
           </section>
           <p v-else-if="dialog.rows.length" class="dt-subtitle">{{ t("Select a match to compare details.") }}</p>
@@ -101,6 +102,7 @@ const selection = computed(() => {
           <template #cell-year="{ row }">{{ row.year ?? '–' }}</template>
           <template #cell-fit="{ row }">{{ row.fit ?? '–' }}</template>
           <template #cell-score="{ row }">{{ row.score ?? '–' }}</template>
+          <template #cell-plot_sim_score="{ row }">{{ row.plot_sim_score ?? '–' }}</template>
         </DataTable>
         <div v-if="preview?.has_more || preview?.has_unassessed" class="manual-actions">
           <v-btn v-if="preview.has_more" variant="tonal" :disabled="!dialog.idle" @click="dialog.request('more')">{{ t("More matches") }}</v-btn>

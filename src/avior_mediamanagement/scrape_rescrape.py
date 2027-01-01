@@ -50,6 +50,7 @@ class _Candidate(BaseModel, strict=True):
     episode: int | None
     seasons: list[int]
     score: float | None
+    plot_sim_score: float | None
     fit: int | None
     reason: str | None
 

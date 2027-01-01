@@ -17,6 +17,7 @@ export interface ScrapeCandidate {
   episode: number | null;
   seasons: number[];
   score: number | null;
+  plot_sim_score: number | null;
   fit: number | null;
   reason: string | null;
 }

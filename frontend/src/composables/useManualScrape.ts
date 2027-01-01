@@ -75,6 +75,7 @@ export function useManualScrape(
     { key: "year", label: t("Year"), numeric: true },
     { key: "runtime", label: t("Runtime (min)"), numeric: true },
     { key: "score", label: t("Library score"), numeric: true, defaultDesc: true, sortBy: row => [row.score, row.fit] },
+    { key: "plot_sim_score", label: t("Plot similarity"), numeric: true },
     { key: "fit", label: t("AI fit"), numeric: true, defaultDesc: true },
     { key: "reason", label: t("Explanation"), grow: true },
   ]);

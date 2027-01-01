@@ -748,7 +748,13 @@ def manual_scrape(tmp_path, monkeypatch):
                 "session": "preview-1", "path": path, "running": False, "stage": "done",
                 "error": None, "warnings": [], "source": "txt", "source_year": 2020,
                 "recording_title": "Alpha", "recording_info": None, "recording_plot": None,
-                "view": "titles", "has_more": False, "has_unassessed": False, "candidates": [],
+                "view": "titles", "has_more": False, "has_unassessed": False, "candidates": [{
+                    "id": "episode:56", "kind": "episode", "title": "Alpha", "original_title": None,
+                    "year": 2021, "runtime": 48, "plot": None, "countries": [], "cast": [],
+                    "tmdb_id": 55, "imdb_id": None, "series_title": "Alpha", "season": 1,
+                    "episode": 2, "seasons": [], "score": 9.0, "plot_sim_score": 0.82,
+                    "fit": 74, "reason": "Titel passt.",
+                }],
                 **status,
             })
         if request.url.path == "/api/selection/jobs":
@@ -788,7 +794,8 @@ def test_manual_scrape_preview_ownership_and_admin(manual_scrape):
     follow = {"op": "episodes", "series_id": "series:5", "season": 0, "session": session, "path": path}
     assert client.post(url, json=follow).status_code == 202
     assert calls[-1] == ("POST", "/api/selection/candidates", follow)
-    assert client.get(f"{url}/{session}").json()["source_year"] == 2020
+    preview = client.get(f"{url}/{session}").json()
+    assert preview["source_year"] == 2020 and preview["candidates"][0]["plot_sim_score"] == 0.82
     assert client.post(url, json={**follow, "season": False}).status_code == 422
     assert client.post(url, json={**follow, "op": "titles"}).status_code == 422
     manual = {"session": session, "candidate_id": "episode:56", "path": path}
