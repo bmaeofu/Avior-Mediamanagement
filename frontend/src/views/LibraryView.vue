@@ -90,7 +90,7 @@ const episodePrefillButtonLabel = computed(() => {
       total: current.total,
     });
   }
-  return t("Assign episodes automatically");
+  return t("Complete episode NFOs");
 });
 
 const episodePrefillError = computed(

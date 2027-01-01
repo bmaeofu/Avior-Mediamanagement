@@ -219,7 +219,7 @@ Abbruch darf den Worker nicht hart beenden.
 
 Im Kopfbereich von **Medienbibliothek → Serien** erhalten Administratoren
 neben **„Serien-Bewertungen vorbefüllen“** den neuen Button
-**„Staffel/Episoden automatisch zuordnen“**. Der Name grenzt die Aktion von
+**„NFO zu Episoden ergänzen“**. Der Name grenzt die Aktion von
 **„Staffel/Episoden Info laden“** ab: Dieses lädt nur den Episodenguide, während
 der neue Button fehlende Staffel-/Folgen-Identitäten in NFOs ergänzt.
 

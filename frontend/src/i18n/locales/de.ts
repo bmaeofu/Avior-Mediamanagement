@@ -1311,7 +1311,7 @@ export const de: Record<string, string> = {
     "Eine ganze Zahl Sekunden zwischen 15 und 600 eingeben.",
   "Applies only to new runs. Per episode, the limit covers search, provider resolution and NFO preparation; allowed range 15–600 seconds.":
     "Gilt nur für neue Läufe. Pro Episode umfasst das Limit Suche, Anbieterauflösung und NFO-Vorbereitung; zulässig sind 15–600 Sekunden.",
-  "Assign episodes automatically": "Staffel/Episoden automatisch zuordnen",
+  "Complete episode NFOs": "NFO zu Episoden ergänzen",
   "Automatically fill missing season and episode identities in NFOs":
     "Fehlende Staffel- und Folgen-Identitäten in NFOs automatisch ergänzen",
   "Automatic episode assignment is running": "Automatische Episodenzuordnung läuft",
