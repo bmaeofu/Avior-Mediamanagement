@@ -367,6 +367,11 @@ from .marks import mark_candidates, nfo_tmdb_id
 from .scrape_rescrape import (
     SelectionError, candidate_request, mark_nfo_ok, selection_updates, submit_manual,
 )
+from .episode_prefill import (
+    EpisodePrefillRunner,
+    episode_prefill_candidates as _episode_prefill_candidates,
+)
+from .nfo_lock import NfoLockError, recording_lock
 from movie_metadata.moves import list_directories, move_recordings, save_last_move, undo_last_move
 from .media_marks import (
     SETTABLE_STATUSES,
@@ -1233,6 +1238,11 @@ class TimerApplication:
         self.phase: str = "idle"
         self.phase_detail: str = ""
         self.phase_since: datetime | None = None
+        self.episode_prefill = EpisodePrefillRunner(
+            self,
+            refresh_metadata=lambda paths: _refresh_nfo_metadata(self, paths),
+        )
+        self.episode_prefill_state = self.episode_prefill.state
         self._closed = False
         self.stream_grants = StreamGrants()
 
@@ -1298,6 +1308,7 @@ class TimerApplication:
         if self._closed:
             return
         self._closed = True
+        self.episode_prefill.stop()
         await self.library_metadata_worker.stop()
         if self.llm is not None and hasattr(self.llm, "close"):
             await self.llm.close()
@@ -5225,11 +5236,14 @@ def _delete_nfo_files(service, paths: Sequence[str], root: Path) -> dict[str, ob
             errors.append({"path": value, "error": "outside media root"})
             continue
         try:
-            if nfo.exists():
-                nfo.unlink()
-                deleted.append(str(nfo))
-            cleared.append(value)
-        except OSError as exc:
+            with recording_lock(Path(value)):
+                if nfo.exists():
+                    nfo.unlink()
+                    if nfo.exists():
+                        raise OSError("NFO still exists after delete")
+                    deleted.append(str(nfo))
+                cleared.append(value)
+        except (NfoLockError, OSError) as exc:
             errors.append({"path": value, "error": str(exc)})
     if cleared:
         service.library_metadata.clear_nfo_fields(cleared)
@@ -6805,6 +6819,46 @@ def create_app(
         require_library_admin(request)
         return dict(service.series_guide_prefill)
 
+    @app.post("/api/library/series/episodes/prefill")
+    async def post_library_series_episodes_prefill(request: Request):
+        """Start the automatic episode NFO prefill in the background."""
+        require_library_admin(request)
+        runner = service.episode_prefill
+        if runner.has_blocking_work():
+            if not runner.worker_alive():
+                await asyncio.to_thread(runner.recover_once)
+            if runner.has_blocking_work():
+                if runner.worker_alive() or runner.state.get("running"):
+                    return runner.public_status()
+                raise HTTPException(
+                    status_code=409,
+                    detail="Vorheriger Episoden-Job ist noch nicht abgeschlossen.",
+                )
+        base = await asyncio.to_thread(service.series_catalog_base)
+        if base is None:
+            raise HTTPException(status_code=409, detail="library has not been scanned yet")
+        if runner.has_blocking_work():
+            if runner.worker_alive() or runner.state.get("running"):
+                return runner.public_status()
+            raise HTTPException(
+                status_code=409,
+                detail="Vorheriger Episoden-Job ist noch nicht abgeschlossen.",
+            )
+        return await asyncio.to_thread(runner.start_new_run, base)
+
+    @app.get("/api/library/series/episodes/prefill")
+    async def get_library_series_episodes_prefill(request: Request):
+        require_library_admin(request)
+        runner = service.episode_prefill
+        if not runner.worker_alive() and runner.has_blocking_work():
+            await asyncio.to_thread(runner.recover_once)
+        return runner.public_status()
+
+    @app.delete("/api/library/series/episodes/prefill")
+    async def delete_library_series_episodes_prefill(request: Request):
+        require_library_admin(request)
+        return await asyncio.to_thread(service.episode_prefill.request_cancel)
+
     @app.post("/api/library/series/guide-refresh")
     async def post_library_series_guide_refresh(
         payload: SeriesGuideRefreshRequest, request: Request
@@ -6944,7 +6998,11 @@ def create_app(
             paths = [path.as_posix() for path in _known_library_paths(service, payload.paths)]
         if not paths:
             raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")
-        if service.scrape_rescrape_job.get("running") or service.scrape_add_rating_job.get("running"):
+        if (
+            service.scrape_rescrape_job.get("running")
+            or service.scrape_add_rating_job.get("running")
+            or service.episode_prefill.blocks_scraper()
+        ):
             raise HTTPException(status_code=409, detail="Ein Scrape-/Rating-Job läuft bereits")
         # Reserve before the first await so all three actions share the same exclusion.
         state.update(
@@ -7003,6 +7061,8 @@ def create_app(
     ):
         """Delete the .nfo files of the selected recordings after confirmation."""
         require_library_admin(request)
+        if service.episode_prefill.blocks_scraper():
+            raise HTTPException(status_code=409, detail="Ein Scrape-/Rating-Job läuft bereits")
         if not payload.confirm:
             raise HTTPException(status_code=422, detail="Bestätigung erforderlich")
         paths = _known_library_paths(service, payload.paths)
@@ -7021,6 +7081,8 @@ def create_app(
     ):
         """Write `nfo file ok` into the selected recordings' NFOs."""
         require_library_admin(request)
+        if service.episode_prefill.blocks_scraper():
+            raise HTTPException(status_code=409, detail="Ein Scrape-/Rating-Job läuft bereits")
         paths = _known_library_paths(service, payload.paths)
         if not paths:
             raise HTTPException(status_code=422, detail="Keine Aufnahmen ausgewählt")

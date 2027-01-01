@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { reactive } from "vue";
 import type { AppConfig } from "./config";
-import { dumpConfig, parseConfigYaml, sanitizePublicConfig } from "./config";
+import {
+  dumpConfig,
+  isValidEpisodePrefillTimeout,
+  parseConfigYaml,
+  sanitizePublicConfig,
+} from "./config";
 
 const publicConfig: AppConfig = {
   server: { base_url: "http://dvbms:8089", username: "alice", authenticated: true },
@@ -107,6 +112,38 @@ timer:
     expect(parsed.avior_go.mongo_url).toBeNull();
     expect(parsed.avior_go.database).toBe("Avior");
     expect(parsed.avior_go.timeout_seconds).toBe(10);
+  });
+});
+
+describe("episode prefill timeout", () => {
+  const base = "server: {}\nquality: {}\ntimer: {}\n";
+
+  it("defaults the per-episode timeout to 60 seconds when the series block omits it", () => {
+    const parsed = parseConfigYaml(`${base}series:\n  exclude: [NaturNah]\n`);
+    expect(parsed.series?.episode_prefill_timeout_seconds).toBe(60);
+    expect(parsed.series?.exclude).toEqual(["NaturNah"]);
+    expect(dumpConfig(parsed)).toContain("episode_prefill_timeout_seconds: 60");
+  });
+
+  it("accepts the inclusive range 15 to 600 and rejects invalid values", () => {
+    for (const value of [15, 60, 600]) {
+      expect(isValidEpisodePrefillTimeout(value)).toBe(true);
+      const parsed = parseConfigYaml(
+        `${base}series:\n  episode_prefill_timeout_seconds: ${value}\n`,
+      );
+      expect(parsed.series?.episode_prefill_timeout_seconds).toBe(value);
+    }
+    for (const value of [14, 601, 0, -1, 60.5, Number.NaN, "60"]) {
+      expect(isValidEpisodePrefillTimeout(value)).toBe(false);
+      const rendered = Number.isNaN(value) ? ".nan" : typeof value === "string" ? `"${value}"` : value;
+      expect(() =>
+        parseConfigYaml(`${base}series:\n  episode_prefill_timeout_seconds: ${rendered}\n`),
+      ).toThrow(/episode_prefill_timeout_seconds.*between 15 and 600/);
+    }
+  });
+
+  it("does not add a series block when the configuration omits it", () => {
+    expect(parseConfigYaml(base).series).toBeUndefined();
   });
 });
 

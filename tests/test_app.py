@@ -7867,3 +7867,655 @@ def test_genre_prefill_does_not_cache_failed_llm_batch(tmp_path, monkeypatch) ->
             [(tmp_path / "Film.mkv").as_posix()], app_module._provider_identity(endpoint),
             app_module.genre_prompt_version("{items}"),
         ) == {}
+
+
+# --- automatic episode prefill ------------------------------------------------
+
+_PREFILL_URL = "/api/library/series/episodes/prefill"
+
+
+def _prefill_app(tmp_path: Path, *, timeout_seconds: int = 60, state_dir: Path | None = None):
+    config_path = tmp_path / "config.yaml"
+    write_config(config_path)
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    example = yaml.safe_load(
+        (Path(__file__).resolve().parent.parent / "config.example.yaml").read_text(encoding="utf-8")
+    )
+    data["series"] = dict(example["series"])
+    data["series"]["episode_prefill_timeout_seconds"] = timeout_seconds
+    config_path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    state = state_dir or (tmp_path / "state")
+    app = _app_factory(
+        config_path,
+        state,
+        client=FakeDvbms(),
+        avior_db=FakeAviorDb(),
+        library_scanner=empty_library,
+        start_scheduler=False,
+        require_auth=True,
+        environment={"ADMIN_PASSWORD": "startpasswort-1"},
+    )
+    app.state.users.set_password("admin", "startpasswort-1", must_change_password=False)
+    service = app.state.timer_service
+    service.environment = {"AVIOR_DEDUP_URL": "http://dedup/", "AVIOR_DEDUP_API_TOKEN": "token"}
+    return app, service
+
+
+def _prefill_base(rows):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        rows=tuple({"key": key, "name": name, "episodes": len(members)} for key, name, members in rows),
+        members={
+            key: tuple(SimpleNamespace(path=path, episode=episode) for path, episode in members)
+            for key, name, members in rows
+        },
+    )
+
+
+def _episode_status_payload(
+    client_job_id: str,
+    paths: list[str],
+    results: list[dict],
+    *,
+    running: bool = False,
+    cancelled: bool = False,
+    error: str | None = None,
+    current: str | None = None,
+    provider_notices: list[str] | None = None,
+):
+    applied = sum(1 for result in results if result["status"] == "applied")
+    skipped = sum(1 for result in results if result["status"] == "skipped")
+    failed = sum(1 for result in results if result["status"] == "failed")
+    normalized = [
+        {
+            "path": result["path"],
+            "status": result["status"],
+            "reason": result.get("reason"),
+            "ok": result["status"] == "applied",
+            "afterworks": result.get("afterworks") or [],
+        }
+        for result in results
+    ]
+    return {
+        "client_job_id": client_job_id,
+        "running": running,
+        "cancelled": cancelled,
+        "total": len(paths),
+        "done": len(normalized),
+        "ok": applied,
+        "skipped": skipped,
+        "failed": failed,
+        "current": current,
+        "error": error,
+        "results": normalized,
+        "provider_notices": provider_notices or [],
+        "pending_afterworks": [],
+    }
+
+
+def _install_prefill_dedup(monkeypatch, handler):
+    calls: list[tuple[str, str, dict | None]] = []
+
+    def respond(_transport, request):
+        data = json.loads(request.content) if request.content else None
+        calls.append((request.method, request.url.path, data))
+        return handler(request, data, calls)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    return calls
+
+
+def _wait_prefill(client, *, timeout: float = 5.0):
+    deadline = time.monotonic() + timeout
+    status = None
+    while time.monotonic() < deadline:
+        status = client.get(_PREFILL_URL).json()
+        if not status["running"]:
+            return status
+        time.sleep(0.01)
+    raise AssertionError(f"prefill still running: {status}")
+
+
+def test_episode_prefill_candidates_require_recognized_serien_krimi_roots() -> None:
+    from types import SimpleNamespace
+
+    from avior_mediamanagement.app import _episode_prefill_candidates
+
+    def base(rows):
+        return SimpleNamespace(
+            rows=tuple({"key": key, "name": name, "episodes": episodes} for key, name, episodes, _paths in rows),
+            members={
+                key: tuple(SimpleNamespace(path=path, episode=f"Ep{i}") for i, path in enumerate(paths))
+                for key, _name, _episodes, paths in rows
+            },
+        )
+
+    def paths(root, count=4):
+        return [f"/media/tv/{root}/Series/Ep{i}.mkv" for i in range(count)]
+
+    catalog = base([
+        ("alpha", "Alpha", 4, paths("SerienHD")),
+        ("beta", "Beta", 4, [*paths("KrimiHD", 3), "/media/other/Beta/Ep.mkv"]),
+        ("gamma", "Gamma", 4, paths("DokHD")),
+        ("delta", "Delta", 4, [*paths("SerienHD", 3), "/media/tv/DokHD/Delta/Ep.mkv"]),
+        ("epsilon", "Epsilon", 3, paths("SerienHD", 3)),
+        ("zeta", "Zeta", 4, paths("KrimiHD")),
+        ("noslash", "NoSlash", 4, ["/mnt/media/SerienHD/NoSlash/Ep.mkv"] * 4),
+    ])
+    assert _episode_prefill_candidates(catalog) == [("alpha", "Alpha"), ("zeta", "Zeta")]
+
+
+def test_episode_prefill_endpoints_require_admin_and_index(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    app, service = _prefill_app(tmp_path)
+    with TestClient(app) as client:
+        assert client.get(_PREFILL_URL).status_code == 401
+        assert client.delete(_PREFILL_URL).status_code == 401
+        app.state.users.create("reader", "reader-passwort-1", "user_ro", must_change_password=False)
+        assert client.post("/api/auth/login", json={"username": "reader", "password": "reader-passwort-1"}).is_success
+        assert client.get(_PREFILL_URL).status_code == 403
+        assert client.post(_PREFILL_URL).status_code == 403
+        assert client.delete(_PREFILL_URL).status_code == 403
+        assert client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"}).is_success
+        assert client.post(_PREFILL_URL).status_code == 409
+        assert client.get(_PREFILL_URL).json()["total"] == 0
+
+
+def test_episode_prefill_target_selection_hints_payload_and_counts(tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
+    from fastapi.testclient import TestClient
+
+    import avior_mediamanagement.app as app_module
+
+    app, service = _prefill_app(tmp_path, timeout_seconds=90)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    valid_nfo = (
+        '<episodedetails><uniqueid type="tmdb_episode">100</uniqueid>'
+        '<tmdb_series_id>5</tmdb_series_id><season>1</season><episode>2</episode>'
+        '<nfostatus>Check nfo file</nfostatus></episodedetails>'
+    )
+
+    def movie(name: str, nfo: str | None = None) -> Path:
+        path = series_dir / name
+        path.write_bytes(b"video")
+        if nfo is not None:
+            path.with_suffix(".nfo").write_text(nfo, encoding="utf-8")
+        return path
+
+    missing_nfo = movie("Alpha S01E01.mkv")
+    valid = movie("Alpha S01E02.mkv", valid_nfo)
+    movie_root = movie("Alpha S01E03.mkv", "<movie><year>2000</year></movie>")
+    broken = movie("Alpha S01E04.mkv", "<episodedetails><broken")
+    guide_path = movie("Alpha Besonderes.mkv")
+    guide_path.with_suffix(".txt").write_text(
+        "[0]\nTitle=Das Besondere\nSeries=Alpha\nEpisode=6\n", encoding="utf-8"
+    )
+    missing_file = series_dir / "Alpha S01E09.mkv"
+    guide_data = [
+        {"season": 2, "episode": 5, "running": 5, "title": "Das Besondere"},
+        {"season": 2, "episode": 6, "running": 6, "title": "Das Besondere"},
+    ]
+    with sqlite3.connect(service.series_catalog.path) as connection:
+        connection.execute(
+            "INSERT INTO series_episode_guide "
+            "(series_key, name, source_url, episodes_json, fetched_at, season_checked) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            ("alpha", "Alpha", "https://example.test/alpha", json.dumps(guide_data), time.time(), 1),
+        )
+        connection.commit()
+    members = [
+        (valid.as_posix(), "Folge 2"),
+        (missing_nfo.as_posix(), "Folge 1"),
+        (movie_root.as_posix(), "Folge 3"),
+        (broken.as_posix(), "Folge 4"),
+        (guide_path.as_posix(), "Das Besondere"),
+        (missing_file.as_posix(), "Folge 9"),
+    ]
+    base = _prefill_base([("alpha", "Alpha", members)])
+    monkeypatch.setattr(service, "series_catalog_base", lambda: base)
+    refreshed: list[str] = []
+    monkeypatch.setattr(
+        app_module, "_refresh_nfo_metadata",
+        lambda _service, paths, **kwargs: refreshed.extend(paths),
+    )
+    broken_before = broken.with_suffix(".nfo").read_bytes()
+    valid_before = valid.with_suffix(".nfo").read_bytes()
+
+    def handle(_request, data, calls):
+        if _request.method == "POST":
+            return httpx.Response(202, json={"client_job_id": data["client_job_id"]})
+        # The follow-up GET after acceptance: same object is referenced by calls[0].
+        payload = calls[0][2]
+        results = [
+            {"path": path, "status": "applied", "reason": None}
+            for path in payload["paths"]
+        ]
+        return httpx.Response(
+            200,
+            json=_episode_status_payload(payload["client_job_id"], payload["paths"], results),
+        )
+
+    calls = _install_prefill_dedup(monkeypatch, handle)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        started = client.post(_PREFILL_URL)
+        assert started.status_code == 200, started.text
+        status = _wait_prefill(client)
+        assert status["running"] is False and status["phase"] == "complete"
+        assert status["total"] == 5
+        assert status["done"] == 5
+        assert status["applied"] == 3 and status["skipped"] == 2 and status["failed"] == 0
+        assert status["client_job_id"]
+        posts = [call for call in calls if call[0] == "POST"]
+        assert len(posts) == 1
+        payload = posts[0][2]
+        assert payload["series_name"] == "Alpha"
+        assert payload["timeout_seconds"] == 90
+        assert payload["client_job_id"] == status["client_job_id"]
+        assert set(payload["paths"]) == {
+            missing_nfo.as_posix(), movie_root.as_posix(), guide_path.as_posix(),
+        }
+        assert payload["hints"] == {
+            missing_nfo.as_posix(): {"season": 1, "episode": 1},
+            movie_root.as_posix(): {"season": 1, "episode": 3},
+            guide_path.as_posix(): {"season": 2, "episode": 6},
+        }
+        by_path = {item["path"]: item for item in status["results"]}
+        assert by_path[broken.as_posix()]["status"] == "skipped"
+        assert by_path[broken.as_posix()]["reason"] == "nfo_not_preservable"
+        assert by_path[missing_file.as_posix()]["reason"] == "missing_file"
+        assert valid.as_posix() not in by_path
+        assert sorted(refreshed) == sorted(payload["paths"])
+        assert broken.with_suffix(".nfo").read_bytes() == broken_before
+        assert valid.with_suffix(".nfo").read_bytes() == valid_before
+
+
+def test_episode_prefill_waits_for_scraper_slot_and_cancel_is_immediate(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    app, service = _prefill_app(tmp_path)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    members = []
+    for index in range(1, 5):
+        path = series_dir / f"Alpha S01E0{index}.mkv"
+        path.write_bytes(b"video")
+        members.append((path.as_posix(), f"Folge {index}"))
+    base = _prefill_base([("alpha", "Alpha", members)])
+    monkeypatch.setattr(service, "series_catalog_base", lambda: base)
+    calls = _install_prefill_dedup(
+        monkeypatch,
+        lambda _request, _data, _calls: httpx.Response(500, json={"detail": "unexpected"}),
+    )
+    service.scrape_rescrape_job["running"] = True
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        started = client.post(_PREFILL_URL)
+        assert started.status_code == 200
+        assert started.json()["running"] is True and started.json()["phase"] == "waiting"
+        second = client.post(_PREFILL_URL)
+        assert second.status_code == 200 and second.json()["running"] is True
+        assert calls == []
+        cancelled = client.delete(_PREFILL_URL)
+        assert cancelled.status_code == 200
+        body = cancelled.json()
+        assert body["running"] is False and body["cancelled"] is True and body["phase"] == "cancelled"
+        assert calls == []
+        deadline = time.monotonic() + 2
+        while service.episode_prefill.worker_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not service.episode_prefill.worker_alive()
+    assert service.scrape_rescrape_job["running"] is True
+
+
+def test_episode_prefill_cancel_after_accept_sends_delete_and_blocks_scrapes(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import avior_mediamanagement.app as app_module
+
+    app, service = _prefill_app(tmp_path)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    members = []
+    for index in range(1, 5):
+        path = series_dir / f"Alpha S01E0{index}.mkv"
+        path.write_bytes(b"video")
+        members.append((path.as_posix(), f"Folge {index}"))
+    base = _prefill_base([("alpha", "Alpha", members)])
+    monkeypatch.setattr(service, "series_catalog_base", lambda: base)
+    monkeypatch.setattr(
+        app_module, "_refresh_nfo_metadata", lambda _service, paths, **kwargs: None
+    )
+    monkeypatch.setattr(
+        app_module, "_known_library_paths", lambda _service, _paths: [Path(members[0][0])]
+    )
+    state = {"deleted": False, "client_job_id": None, "paths": None}
+    delete_calls = []
+
+    def handle(request, data, calls):
+        if request.method == "POST":
+            state["client_job_id"] = data["client_job_id"]
+            state["paths"] = data["paths"]
+            return httpx.Response(202, json={"client_job_id": data["client_job_id"]})
+        if request.method == "DELETE":
+            delete_calls.append(request.url.path)
+            state["deleted"] = True
+            return httpx.Response(202, json={"client_job_id": state["client_job_id"]})
+        if not state["deleted"]:
+            return httpx.Response(200, json=_episode_status_payload(
+                state["client_job_id"], state["paths"], [], running=True,
+                current=state["paths"][0],
+            ))
+        return httpx.Response(200, json=_episode_status_payload(
+            state["client_job_id"], state["paths"],
+            [{"path": state["paths"][0], "status": "applied", "reason": None}],
+            cancelled=True,
+        ))
+
+    calls = _install_prefill_dedup(monkeypatch, handle)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        started = client.post(_PREFILL_URL)
+        assert started.status_code == 200
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = client.get(_PREFILL_URL).json()
+            if status["phase"] == "running" and status["current_episode"]:
+                break
+            time.sleep(0.01)
+        assert status["running"] is True and status["current_episode"] == members[0][0]
+        blocked = client.post(
+            "/api/library/scrape-discrepancies/rescrape", json={"paths": [members[0][0]]}
+        )
+        assert blocked.status_code == 409
+        cancelled = client.delete(_PREFILL_URL)
+        assert cancelled.status_code == 200 and cancelled.json()["cancelled"] is True
+        final = _wait_prefill(client)
+        assert final["running"] is False
+        assert final["cancelled"] is True and final["phase"] == "cancelled"
+        assert final["applied"] == 1 and final["done"] == 1 and final["total"] == 4
+        assert delete_calls == [f"/api/selection/episode-prefill/jobs/{state['client_job_id']}"]
+        assert [call[0] for call in calls].count("POST") == 1
+
+
+def test_episode_prefill_pending_afterwork_survives_restart(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import avior_mediamanagement.app as app_module
+
+    state_dir = tmp_path / "state"
+    app, service = _prefill_app(tmp_path, state_dir=state_dir)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    members = []
+    for index in range(1, 5):
+        path = series_dir / f"Alpha S01E0{index}.mkv"
+        path.write_bytes(b"video")
+        members.append((path.as_posix(), f"Folge {index}"))
+    base = _prefill_base([("alpha", "Alpha", members)])
+    monkeypatch.setattr(service, "series_catalog_base", lambda: base)
+
+    def fail_refresh(_service, _paths, **kwargs):
+        raise OSError("index offline")
+
+    monkeypatch.setattr(app_module, "_refresh_nfo_metadata", fail_refresh)
+
+    def handle(request, data, calls):
+        if request.method == "POST":
+            return httpx.Response(202, json={"client_job_id": data["client_job_id"]})
+        payload = calls[0][2]
+        results = [
+            {"path": path, "status": "applied", "reason": None}
+            for path in payload["paths"]
+        ]
+        return httpx.Response(
+            200, json=_episode_status_payload(payload["client_job_id"], payload["paths"], results)
+        )
+
+    _install_prefill_dedup(monkeypatch, handle)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        assert client.post(_PREFILL_URL).status_code == 200
+        status = _wait_prefill(client)
+        assert status["applied"] == 4
+        assert len(status["pending_afterworks"]) == 4
+        assert {item["path"] for item in status["pending_afterworks"]} == {
+            path for path, _episode in members
+        }
+        assert all(item["kind"] == "metadata" and item["attempts"] >= 1 for item in status["pending_afterworks"])
+        saved = json.loads((state_dir / "episode-prefill.json").read_text(encoding="utf-8"))
+        assert saved["client_job_id"] == status["client_job_id"]
+        assert len(saved["pending_afterworks"]) == 4
+
+    second, service2 = _prefill_app(tmp_path, state_dir=state_dir)
+    assert service2.episode_prefill.has_blocking_work() is True
+    refreshed: list[str] = []
+    monkeypatch.setattr(
+        app_module, "_refresh_nfo_metadata",
+        lambda _service, paths, **kwargs: refreshed.extend(paths),
+    )
+    _install_prefill_dedup(
+        monkeypatch,
+        lambda _request, _data, _calls: (_ for _ in ()).throw(AssertionError("unexpected Dedup call")),
+    )
+    with TestClient(second) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        status = client.get(_PREFILL_URL).json()
+        assert status["pending_afterworks"] == []
+        assert status["applied"] == 4
+        assert sorted(refreshed) == sorted(path for path, _episode in members)
+
+
+def test_episode_prefill_reconnects_persisted_dedup_job_without_posting(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import avior_mediamanagement.app as app_module
+    from avior_mediamanagement.episode_prefill import default_state
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    paths = []
+    for index in range(1, 5):
+        path = series_dir / f"Alpha S01E0{index}.mkv"
+        path.write_bytes(b"video")
+        paths.append(path.as_posix())
+    client_job_id = "22222222-2222-2222-2222-222222222222"
+    saved = default_state()
+    saved.update(
+        running=True, phase="running", started_at=time.time(), timeout_seconds=60,
+        client_job_id=client_job_id,
+        series_jobs=[{
+            "key": "alpha", "name": "Alpha", "client_job_id": client_job_id,
+            "series_name": "Alpha", "timeout_seconds": 60, "paths": paths,
+            "hints": {path: {"season": 1, "episode": index} for index, path in enumerate(paths, 1)},
+            "all_paths": paths, "local_results": [], "state": "accepted",
+            "post_attempted": True, "accepted": True, "cancel_sent": False,
+            "dedup_results": [], "refreshed_paths": [], "error": None,
+            "cancelled": False, "provider_notices": [],
+        }],
+    )
+    (state_dir / "episode-prefill.json").write_text(json.dumps(saved), encoding="utf-8")
+    app, service = _prefill_app(tmp_path, state_dir=state_dir)
+    refreshed: list[str] = []
+    monkeypatch.setattr(
+        app_module, "_refresh_nfo_metadata",
+        lambda _service, items, **kwargs: refreshed.extend(items),
+    )
+
+    def handle(request, data, calls):
+        assert request.method == "GET", "an accepted job must be read, never resubmitted"
+        results = [
+            {"path": path, "status": "applied", "reason": None} for path in paths
+        ]
+        return httpx.Response(
+            200, json=_episode_status_payload(client_job_id, paths, results)
+        )
+
+    calls = _install_prefill_dedup(monkeypatch, handle)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        status = client.get(_PREFILL_URL).json()
+        assert status["running"] is False and status["phase"] == "complete"
+        assert status["applied"] == 4 and status["skipped"] == 0
+        assert sorted(refreshed) == sorted(paths)
+        assert [call[0] for call in calls] == ["GET"]
+
+
+def test_episode_prefill_unknown_dedup_outcome_is_reported_and_blocks_new_run(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from avior_mediamanagement.episode_prefill import default_state
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir(parents=True)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    paths = []
+    for index in range(1, 5):
+        path = series_dir / f"Alpha S01E0{index}.mkv"
+        path.write_bytes(b"video")
+        paths.append(path.as_posix())
+    client_job_id = "33333333-3333-3333-3333-333333333333"
+    saved = default_state()
+    saved.update(
+        running=True, phase="running", started_at=time.time(), timeout_seconds=60,
+        client_job_id=client_job_id,
+        series_jobs=[{
+            "key": "alpha", "name": "Alpha", "client_job_id": client_job_id,
+            "series_name": "Alpha", "timeout_seconds": 60, "paths": paths,
+            "hints": {}, "all_paths": paths, "local_results": [], "state": "accepted",
+            "post_attempted": True, "accepted": True, "cancel_sent": False,
+            "dedup_results": [], "refreshed_paths": [], "error": None,
+            "cancelled": False, "provider_notices": [],
+        }],
+    )
+    (state_dir / "episode-prefill.json").write_text(json.dumps(saved), encoding="utf-8")
+    app, service = _prefill_app(tmp_path, state_dir=state_dir)
+    error_text = "Dedup restarted before the job finished; outcome is unresolved"
+
+    def handle(request, data, calls):
+        assert request.method == "GET", "unknown outcome must not be resubmitted"
+        return httpx.Response(200, json=_episode_status_payload(
+            client_job_id, paths, [], error=error_text,
+        ))
+
+    calls = _install_prefill_dedup(monkeypatch, handle)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        status = client.get(_PREFILL_URL).json()
+        assert status["running"] is False and status["phase"] == "error"
+        assert status["error"] == error_text
+        started = client.post(_PREFILL_URL)
+        assert started.status_code == 409
+        assert {call[0] for call in calls} == {"GET"}
+
+
+def test_episode_prefill_marker_afterwork_is_polled_until_confirmed(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import avior_mediamanagement.app as app_module
+
+    app, service = _prefill_app(tmp_path)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    members = []
+    for index in range(1, 5):
+        path = series_dir / f"Alpha S01E0{index}.mkv"
+        path.write_bytes(b"video")
+        members.append((path.as_posix(), f"Folge {index}"))
+    base = _prefill_base([("alpha", "Alpha", members)])
+    monkeypatch.setattr(service, "series_catalog_base", lambda: base)
+    monkeypatch.setattr(
+        app_module, "_refresh_nfo_metadata", lambda _service, paths, **kwargs: None
+    )
+    marker = Path(members[0][0]).with_suffix(".scrapefail").as_posix()
+    state = {"done": False, "client_job_id": None, "paths": None}
+
+    def handle(request, data, calls):
+        if request.method == "POST":
+            state["client_job_id"] = data["client_job_id"]
+            state["paths"] = data["paths"]
+            return httpx.Response(202, json={"client_job_id": data["client_job_id"]})
+        afterworks = []
+        if not state["done"]:
+            afterworks = [{
+                "kind": "marker", "path": marker, "status": "pending", "error": "permission denied",
+            }]
+        else:
+            afterworks = [{"kind": "marker", "path": marker, "status": "done"}]
+        results = [
+            {"path": path, "status": "applied", "reason": None, "afterworks": afterworks if index == 0 else []}
+            for index, path in enumerate(state["paths"])
+        ]
+        return httpx.Response(200, json=_episode_status_payload(
+            state["client_job_id"], state["paths"], results,
+        ))
+
+    _install_prefill_dedup(monkeypatch, handle)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        assert client.post(_PREFILL_URL).status_code == 200
+        status = _wait_prefill(client)
+        assert len(status["pending_afterworks"]) == 1
+        pending = status["pending_afterworks"][0]
+        assert pending["kind"] == "marker"
+        assert pending["path"] == members[0][0]
+        assert pending["attempts"] >= 1
+        state["done"] = True
+        status = client.get(_PREFILL_URL).json()
+        assert status["pending_afterworks"] == []
+        assert status["applied"] == 4
+
+
+def test_episode_prefill_waiting_slot_releases_and_cancel_allows_restart(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import avior_mediamanagement.app as app_module
+
+    app, service = _prefill_app(tmp_path)
+    series_dir = tmp_path / "tv" / "SerienHD" / "Alpha"
+    series_dir.mkdir(parents=True)
+    members = []
+    for index in range(1, 5):
+        path = series_dir / f"Alpha S01E0{index}.mkv"
+        path.write_bytes(b"video")
+        members.append((path.as_posix(), f"Folge {index}"))
+    base = _prefill_base([("alpha", "Alpha", members)])
+    monkeypatch.setattr(service, "series_catalog_base", lambda: base)
+    monkeypatch.setattr(
+        app_module, "_refresh_nfo_metadata", lambda _service, paths, **kwargs: None
+    )
+
+    def handle(request, data, calls):
+        if request.method == "POST":
+            return httpx.Response(202, json={"client_job_id": data["client_job_id"]})
+        payload = calls[0][2]
+        results = [
+            {"path": path, "status": "applied", "reason": None} for path in payload["paths"]
+        ]
+        return httpx.Response(
+            200, json=_episode_status_payload(payload["client_job_id"], payload["paths"], results)
+        )
+
+    calls = _install_prefill_dedup(monkeypatch, handle)
+    service.scrape_rescrape_job["running"] = True
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        started = client.post(_PREFILL_URL).json()
+        assert started["running"] is True and started["phase"] == "waiting"
+        assert calls == []
+        cancelled = client.delete(_PREFILL_URL).json()
+        assert cancelled["running"] is False and cancelled["phase"] == "cancelled"
+        service.scrape_rescrape_job["running"] = False
+        restarted = client.post(_PREFILL_URL)
+        assert restarted.status_code == 200
+        final = _wait_prefill(client)
+        assert final["applied"] == 4 and final["phase"] == "complete"
+        assert [call[0] for call in calls].count("POST") == 1

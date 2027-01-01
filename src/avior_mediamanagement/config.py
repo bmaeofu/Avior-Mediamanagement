@@ -303,6 +303,9 @@ class EpisodePattern(StrictModel):
 
 class SeriesConfig(StrictModel):
     episode_patterns: tuple[EpisodePattern, ...]
+    # Time budget per episode for the automatic episode NFO prefill. Read when
+    # a run starts; a later change applies to the next run only.
+    episode_prefill_timeout_seconds: int = Field(default=60, ge=15, le=600)
     # Record the episodes of a series the library already has, even when no
     # rule mentions it. On this installation that adds 246 airings over three
     # weeks of EPG, dominated by daily series, so it stays switchable.

@@ -152,6 +152,8 @@ media:
 # The service uses these patterns for the series/film split in the overview and
 # for the episode identity of a recording; film rules do not reference them.
 series:
+  # Per-episode time limit for automatic episode NFO prefill (seconds, 15-600).
+  episode_prefill_timeout_seconds: 60
   # Series and magazines that are never recorded, whatever a rule decides.
   # Listed here they survive a lost state directory; entries added through the
   # GUI live in the registry and are not affected.

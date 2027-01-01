@@ -502,6 +502,43 @@ export interface SeriesRatingPrefillStatus {
 
 export type SeriesGuidePrefillStatus = SeriesRatingPrefillStatus;
 
+export type EpisodePrefillPhase = "waiting" | "running" | "complete" | "error" | "cancelled";
+
+export interface EpisodePrefillAfterwork {
+  path: string;
+  kind: string;
+  error: string | null;
+  attempts: number;
+}
+
+export interface EpisodePrefillResult {
+  path: string;
+  status: "applied" | "skipped" | "failed" | string;
+  reason?: string | null;
+  pending_afterworks?: EpisodePrefillAfterwork[];
+  error?: string | null;
+}
+
+export interface EpisodePrefillStatus {
+  running: boolean;
+  phase: EpisodePrefillPhase | null;
+  total: number;
+  done: number;
+  applied: number;
+  skipped: number;
+  failed: number;
+  current_series: string | null;
+  current_episode: string | null;
+  error: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+  cancelled: boolean;
+  pending_afterworks: EpisodePrefillAfterwork[];
+  provider_notices: string[];
+  client_job_id?: string | null;
+  results?: EpisodePrefillResult[];
+}
+
 export interface SeriesRatingSuggestionsResponse {
   name: string;
   suggestions: SeriesRatingSuggestion[];

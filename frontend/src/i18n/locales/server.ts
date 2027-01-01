@@ -61,6 +61,8 @@ export const serverDeFromEn: Record<string, string> = {
   "no broadcasts selected": "keine Sendungen ausgewählt",
   "the configuration changed since the editor loaded it; reload before saving":
     "die Konfiguration wurde geändert, seit der Editor sie geladen hat; vor dem Speichern neu laden",
+  "Configuration section 'series.episode_prefill_timeout_seconds' must be an integer between 15 and 600.":
+    "Konfigurationsabschnitt 'series.episode_prefill_timeout_seconds' muss eine ganze Zahl zwischen 15 und 600 sein.",
 };
 
 /**

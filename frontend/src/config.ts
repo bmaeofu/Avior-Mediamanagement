@@ -52,6 +52,7 @@ export interface AppConfig {
     episode_patterns?: { name: string; pattern: string }[];
     record_missing_episodes?: boolean;
     exclude?: string[];
+    episode_prefill_timeout_seconds?: number;
   };
   epg?: { refresh_interval_seconds?: number; title_filter?: string };
   channels: ChannelConfig[];
@@ -85,6 +86,19 @@ export interface AppConfig {
       archive?: string;
     }[];
   };
+}
+
+export const EPISODE_PREFILL_TIMEOUT_MIN = 15;
+export const EPISODE_PREFILL_TIMEOUT_MAX = 600;
+export const EPISODE_PREFILL_TIMEOUT_DEFAULT = 60;
+
+export function isValidEpisodePrefillTimeout(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= EPISODE_PREFILL_TIMEOUT_MIN &&
+    value <= EPISODE_PREFILL_TIMEOUT_MAX
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -125,6 +139,16 @@ export function parseConfigYaml(source: string): AppConfig {
   const media = requireRecord(mediaValue, "media");
   if (!Array.isArray(media.search_paths) || media.search_paths.some((path) => typeof path !== "string")) {
     throw new Error("Configuration section 'media.search_paths' must be a list of strings.");
+  }
+  if (parsed.series !== undefined) {
+    const series = requireRecord(parsed.series, "series");
+    const timeout = series.episode_prefill_timeout_seconds ?? EPISODE_PREFILL_TIMEOUT_DEFAULT;
+    if (!isValidEpisodePrefillTimeout(timeout)) {
+      throw new Error(
+        "Configuration section 'series.episode_prefill_timeout_seconds' must be an integer between 15 and 600.",
+      );
+    }
+    parsed.series = { ...series, episode_prefill_timeout_seconds: timeout };
   }
   const channels = requireRecordArray(parsed.channels ?? [], "channels");
   const filmRules = requireRecordArray(parsed.film_rules ?? [], "film_rules");

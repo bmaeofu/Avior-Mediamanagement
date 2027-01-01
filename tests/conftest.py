@@ -7,5 +7,7 @@ it, so the production value stays untouched.
 """
 
 import os
+import tempfile
 
 os.environ.setdefault("AVIOR_PASSWORD_ITERATIONS", "1000")
+os.environ.setdefault("AVIOR_NFO_LOCK_DIR", tempfile.mkdtemp(prefix="avior-nfo-locks-"))

@@ -12,7 +12,9 @@ from typing import Any, Literal
 
 import httpx
 from movie_metadata.nfo_xml import set_tag_text, update_nfo_updated_date, write_xml_tree
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+
+from .nfo_lock import NfoLockError, recording_lock
 
 
 class _SelectionStatus(BaseModel, strict=True):
@@ -69,6 +71,7 @@ class _Preview(BaseModel, strict=True):
     recording_plot: str | None
     view: Literal["titles", "episodes"]
     suggested_id: str | None = None
+    ambiguous: list[dict[str, Any]] = Field(default_factory=list)
     has_more: bool
     has_unassessed: bool
     candidates: list[_Candidate]
@@ -159,6 +162,138 @@ def submit_manual(environment: Mapping[str, str], path: str, session: str, candi
         })
 
 
+class _EpisodeAfterwork(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    kind: str
+    path: str | None = None
+    status: Literal["done", "pending", "conflict"]
+    error: str | None = None
+
+
+class _EpisodeResult(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    path: str
+    status: Literal["applied", "skipped", "failed"]
+    reason: str | None = None
+    ok: bool | None = None
+    afterworks: list[_EpisodeAfterwork] = Field(default_factory=list)
+
+
+class _EpisodeStatus(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    client_job_id: str
+    running: bool
+    cancelled: bool
+    total: int
+    done: int
+    ok: int
+    skipped: int
+    failed: int
+    current: str | None
+    error: str | None
+    results: list[_EpisodeResult]
+    provider_notices: list[str] = Field(default_factory=list)
+    pending_afterworks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _validate_episode_status(
+    status: _EpisodeStatus, client_job_id: str, paths: list[str], environment: Mapping[str, str]
+) -> dict:
+    if status.client_job_id != client_job_id:
+        raise ValueError("episode job id")
+    if status.total != len(paths):
+        raise ValueError("episode total")
+    if status.done != status.ok + status.skipped + status.failed:
+        raise ValueError("episode counters")
+    if len(status.results) != status.done:
+        raise ValueError("episode result count")
+    expected = set(paths)
+    seen: set[str] = set()
+    counts = {"applied": 0, "skipped": 0, "failed": 0}
+    for result in status.results:
+        if result.path not in expected or result.path in seen:
+            raise ValueError("episode result path")
+        if result.ok is not None and result.ok != (result.status == "applied"):
+            raise ValueError("episode result ok")
+        seen.add(result.path)
+        counts[result.status] += 1
+        if result.reason is not None:
+            result.reason = _public_message(result.reason, environment)
+        for work in result.afterworks:
+            if work.error:
+                work.error = _public_message(work.error, environment)
+    if (status.ok, status.skipped, status.failed) != (
+        counts["applied"], counts["skipped"], counts["failed"]
+    ):
+        raise ValueError("episode status counts")
+    if status.current is not None and status.current not in expected:
+        raise ValueError("episode current")
+    if not status.running and not status.cancelled and not status.error and seen != expected:
+        raise ValueError("episode incomplete")
+    if status.error:
+        status.error = _public_message(status.error, environment)
+    status.provider_notices = [
+        _public_message(notice, environment) for notice in status.provider_notices
+    ]
+    return status.model_dump()
+
+
+def submit_episode_prefill(environment: Mapping[str, str], payload: dict) -> None:
+    """Persist the caller's id in Dedup; 409 means busy or a changed payload."""
+    client_job_id = _identifier(payload.get("client_job_id"))
+    with _dedup(environment) as client:
+        response = client.post("episode-prefill/jobs", json=payload)
+        if response.status_code == 404:
+            raise SelectionError(404, "Auftrag nicht gefunden.")
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or data.get("client_job_id") != client_job_id:
+            raise SelectionError(502, "Ungültige Antwort von Avior-Dedup.")
+
+
+def episode_prefill_status(
+    environment: Mapping[str, str], client_job_id: str, paths: list[str]
+) -> dict:
+    """Fetch and strictly validate one durable episode-prefill job status."""
+    identifier = _identifier(client_job_id)
+    with _dedup(environment) as client:
+        disconnects = 0
+        while True:
+            try:
+                response = client.get(f"episode-prefill/jobs/{identifier}")
+                if response.status_code == 404:
+                    raise SelectionError(404, "Auftrag nicht gefunden.")
+                response.raise_for_status()
+                break
+            except httpx.TransportError:
+                if disconnects >= 2:
+                    raise
+                disconnects += 1
+                time.sleep(1)
+        status = _EpisodeStatus.model_validate_json(response.content)
+        return _validate_episode_status(status, client_job_id, paths, environment)
+
+
+def cancel_episode_prefill(environment: Mapping[str, str], client_job_id: str) -> None:
+    identifier = _identifier(client_job_id)
+    with _dedup(environment) as client:
+        response = client.delete(f"episode-prefill/jobs/{identifier}")
+        if response.status_code == 404:
+            raise SelectionError(404, "Auftrag nicht gefunden.")
+        response.raise_for_status()
+        if not response.content:
+            return
+        try:
+            data = response.json()
+        except ValueError:
+            return
+        if isinstance(data, dict) and "client_job_id" in data and data["client_job_id"] != identifier:
+            raise SelectionError(502, "Ungültige Antwort von Avior-Dedup.")
+
+
 def selection_updates(
     environment: Mapping[str, str], action: str, paths: list[str], *, job_id: str | None = None
 ) -> Iterator[_SelectionStatus]:
@@ -207,17 +342,26 @@ def selection_updates(
 def mark_nfo_ok(recording: Path) -> dict[str, Any]:
     """Mark an existing NFO as checked: `nfostatus = nfo file ok`."""
     nfo_path = recording.with_suffix(".nfo")
-    if not nfo_path.exists():
-        return {"ok": False, "path": str(recording), "error": "no .nfo beside the recording"}
     try:
-        tree = ET.parse(nfo_path)
-    except (OSError, ET.ParseError) as exc:
-        return {"ok": False, "path": str(recording), "error": f"cannot read .nfo: {exc}"}
-    root = tree.getroot()
-    set_tag_text(root, "nfostatus", "nfo file ok", prefer_at_end=True)
-    update_nfo_updated_date(root)
-    try:
-        write_xml_tree(tree, str(nfo_path))
-    except OSError as exc:
-        return {"ok": False, "path": str(recording), "error": f"could not write .nfo: {exc}"}
+        with recording_lock(recording):
+            if not nfo_path.exists():
+                return {"ok": False, "path": str(recording), "error": "no .nfo beside the recording"}
+            try:
+                tree = ET.parse(nfo_path)
+            except (OSError, ET.ParseError) as exc:
+                return {"ok": False, "path": str(recording), "error": f"cannot read .nfo: {exc}"}
+            root = tree.getroot()
+            set_tag_text(root, "nfostatus", "nfo file ok", prefer_at_end=True)
+            update_nfo_updated_date(root)
+            try:
+                write_xml_tree(tree, str(nfo_path))
+                if not nfo_path.exists():
+                    raise OSError("nfo disappeared")
+                saved = ET.parse(nfo_path).getroot()
+                if saved.findtext("nfostatus") != "nfo file ok":
+                    raise OSError("nfo content check failed")
+            except (OSError, ET.ParseError) as exc:
+                return {"ok": False, "path": str(recording), "error": f"could not write .nfo: {exc}"}
+    except NfoLockError as exc:
+        return {"ok": False, "path": str(recording), "error": str(exc)}
     return {"ok": True, "path": str(recording), "status": "nfo file ok"}

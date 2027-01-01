@@ -2,7 +2,13 @@
 import { computed, nextTick, ref, watch } from "vue";
 import CronAssistant from "../components/CronAssistant.vue";
 import RuleAssistant from "../components/RuleAssistant.vue";
-import type { FilmRule } from "../config";
+import {
+  EPISODE_PREFILL_TIMEOUT_DEFAULT,
+  EPISODE_PREFILL_TIMEOUT_MAX,
+  EPISODE_PREFILL_TIMEOUT_MIN,
+  isValidEpisodePrefillTimeout,
+  type FilmRule,
+} from "../config";
 import {
   ConfirmDialog,
   DataTable,
@@ -29,6 +35,32 @@ const probeTimeError = (value: string | null) =>
 const probeWindowInvalid = computed(() =>
   Boolean(probeWindow.value && (probeTimeError(probeWindow.value.start) || probeTimeError(probeWindow.value.end))),
 );
+
+const episodePrefillTimeout = computed(
+  () =>
+    config.config.value?.series?.episode_prefill_timeout_seconds ??
+    EPISODE_PREFILL_TIMEOUT_DEFAULT,
+);
+const episodePrefillTimeoutError = computed(() =>
+  config.config.value && !isValidEpisodePrefillTimeout(episodePrefillTimeout.value)
+    ? t("Enter a whole number of seconds between 15 and 600.")
+    : "",
+);
+
+function setEpisodePrefillTimeout(value: string | number | null | undefined): void {
+  const draft = config.config.value;
+  if (!draft) return;
+  const numeric =
+    typeof value === "number"
+      ? value
+      : value == null || value.trim() === ""
+        ? Number.NaN
+        : Number(value);
+  draft.series = {
+    ...(draft.series ?? {}),
+    episode_prefill_timeout_seconds: numeric,
+  };
+}
 
 // Read-only fields stay selectable and copyable; mouse and keyboard act alike.
 const fieldDefaults = computed(() => {
@@ -242,7 +274,10 @@ function conditionRows(value: unknown): number {
           prepend-icon="mdi-content-save-check-outline"
           :disabled="
             !config.config.value || !config.configEditing.value ||
-            (!config.rawYamlActive.value && (Boolean(fullRun.error || libraryScan.error) || probeWindowInvalid))
+            (!config.rawYamlActive.value &&
+              (Boolean(fullRun.error || libraryScan.error) ||
+                probeWindowInvalid ||
+                Boolean(episodePrefillTimeoutError)))
           "
           :loading="config.saving.value"
           @click="config.saveConfirmation.value = true"
@@ -580,6 +615,38 @@ function conditionRows(value: unknown): number {
           <p class="muted small-note config-card-note">
             {{ t("Only .mkv files are inspected. All paths must remain under the read-only /media mount.") }}
           </p>
+        </v-card>
+
+        <v-card class="content-card" elevation="0">
+          <SectionHeader
+            :level="3"
+            :title="t('Automatic episode assignment')"
+            :eyebrow="t('Series')"
+          >
+            <template #actions>
+              <v-icon icon="mdi-television-play" />
+            </template>
+          </SectionHeader>
+          <div class="schedule-fields">
+            <v-text-field
+              :model-value="episodePrefillTimeout"
+              type="number"
+              :min="EPISODE_PREFILL_TIMEOUT_MIN"
+              :max="EPISODE_PREFILL_TIMEOUT_MAX"
+              step="1"
+              :label="t('Time limit per episode (seconds)')"
+              :error-messages="episodePrefillTimeoutError"
+              :hint="
+                t(
+                  'Applies only to new runs. Per episode, the limit covers search, provider resolution and NFO preparation; allowed range 15–600 seconds.',
+                )
+              "
+              persistent-hint
+              density="compact"
+              hide-details="auto"
+              @update:model-value="setEpisodePrefillTimeout"
+            />
+          </div>
         </v-card>
 
         <v-card class="content-card" elevation="0">

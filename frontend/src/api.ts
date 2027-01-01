@@ -3,6 +3,7 @@ import type { LibraryMark, LibraryMarkDetail } from "./types";
 import type {
   ChannelAvailability,
   DecisionResult,
+  EpisodePrefillStatus,
   ExcludedSeries,
   ChatEvent,
   ChatMessage,
@@ -717,6 +718,20 @@ export function startSeriesGuidesPrefill(): Promise<SeriesGuidePrefillStatus> {
 
 export function getSeriesGuidesPrefill(): Promise<SeriesGuidePrefillStatus> {
   return request("/api/library/series/guides/prefill");
+}
+
+const seriesEpisodesPrefillEndpoint = "/api/library/series/episodes/prefill";
+
+export function getSeriesEpisodesPrefill(): Promise<EpisodePrefillStatus> {
+  return request(seriesEpisodesPrefillEndpoint);
+}
+
+export function startSeriesEpisodesPrefill(): Promise<EpisodePrefillStatus> {
+  return request(seriesEpisodesPrefillEndpoint, { method: "POST" });
+}
+
+export function cancelSeriesEpisodesPrefill(): Promise<EpisodePrefillStatus | { cancelled: boolean }> {
+  return request(seriesEpisodesPrefillEndpoint, { method: "DELETE" });
 }
 
 export function getSeriesRatingSuggestions(

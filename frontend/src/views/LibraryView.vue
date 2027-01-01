@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import { computed, onBeforeUnmount, watch } from "vue";
 import ContextAssistant from "../components/ContextAssistant.vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import SearchHelp from "../components/SearchHelp.vue";
@@ -21,6 +21,7 @@ import {
 import { activeRange, activeValue, setFilters } from "../composables/activeFilters";
 import { actionColor, dateLocaleTag, resolutionScore } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
+import { useEpisodePrefill } from "../composables/useEpisodePrefill";
 import type { LibrarySortField, SeriesCatalogSortField } from "../composables/useLibraryState";
 import { useRowSelection } from "../composables/useRowSelection";
 import AiSearch from "../components/AiSearch.vue";
@@ -43,6 +44,58 @@ const canOpenMovieDb = computed(() =>
 
 const LIBRARY_PAGE_SIZES = [50, 100, 200, 500];
 const isAdmin = computed(() => core.session.value?.role === "admin");
+
+async function refreshAfterEpisodePrefill(): Promise<void> {
+  await Promise.all([
+    library.loadSeriesCatalog(),
+    library.libraryResult.value ? library.loadLibrary() : Promise.resolve(),
+    library.seriesResult.value ? library.onLoadSeries(false) : Promise.resolve(),
+  ]);
+}
+
+const episodePrefill = useEpisodePrefill({
+  isAdmin: () => isAdmin.value,
+  onFinished: refreshAfterEpisodePrefill,
+});
+onBeforeUnmount(() => episodePrefill.dispose());
+
+const episodePrefillPhase = computed(() => {
+  const current = episodePrefill.status.value;
+  if (!current) return episodePrefill.error.value ? t("Failed") : "";
+  if (current.running && (current.cancelled || episodePrefill.cancelRequested.value)) {
+    return t("Cancelling after the current episode…");
+  }
+  switch (current.phase) {
+    case "waiting":
+      return t("Waiting for a free scraper");
+    case "running":
+      return t("Running");
+    case "complete":
+      return t("Completed");
+    case "error":
+      return t("Failed");
+    case "cancelled":
+      return t("Cancelled");
+    default:
+      return tServer(current.phase);
+  }
+});
+
+const episodePrefillButtonLabel = computed(() => {
+  const current = episodePrefill.status.value;
+  if (current?.running) {
+    if (current.phase === "waiting") return t("Waiting for a free scraper");
+    return t("Assigning episodes {done}/{total}", {
+      done: current.done,
+      total: current.total,
+    });
+  }
+  return t("Assign episodes automatically");
+});
+
+const episodePrefillError = computed(
+  () => episodePrefill.error.value || episodePrefill.status.value?.error || "",
+);
 
 const librarySelection = useRowSelection<LibraryRow>(
   () => library.visibleLibraryRows.value,
@@ -1301,6 +1354,127 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
         </template>
       </SectionHeader>
 
+      <v-card
+        v-if="isAdmin && episodePrefill.hasStatus.value"
+        class="content-card episode-prefill-card"
+        elevation="0"
+        role="status"
+        aria-live="polite"
+      >
+        <div class="episode-prefill-header">
+          <div class="episode-prefill-heading">
+            <p class="eyebrow">{{ t("Automatic episode assignment") }}</p>
+            <p class="episode-prefill-phase">{{ episodePrefillPhase }}</p>
+          </div>
+          <v-btn
+            v-if="episodePrefill.status.value?.running"
+            size="small"
+            variant="tonal"
+            color="error"
+            :loading="episodePrefill.cancelling.value"
+            :disabled="!episodePrefill.canCancel.value"
+            @click="episodePrefill.cancel()"
+          >
+            {{
+              episodePrefill.isCancelling.value
+                ? t("Cancelling after the current episode…")
+                : t("Cancel assignment")
+            }}
+          </v-btn>
+        </div>
+        <v-progress-linear
+          v-if="episodePrefill.progress.value !== null"
+          :model-value="episodePrefill.progress.value ?? 0"
+          color="primary"
+          height="6"
+          rounded
+          class="episode-prefill-progress"
+          :aria-label="t('Episode assignment progress')"
+        />
+        <div class="episode-prefill-stats">
+          <span class="episode-prefill-stat">
+            <span class="episode-prefill-label">{{ t("Total") }}</span>
+            <strong>{{ episodePrefill.status.value?.total ?? 0 }}</strong>
+          </span>
+          <span class="episode-prefill-stat">
+            <span class="episode-prefill-label">{{ t("Done") }}</span>
+            <strong>{{ episodePrefill.status.value?.done ?? 0 }}</strong>
+          </span>
+          <span class="episode-prefill-stat">
+            <span class="episode-prefill-label">{{ t("Assigned") }}</span>
+            <strong>{{ episodePrefill.status.value?.applied ?? 0 }}</strong>
+          </span>
+          <span class="episode-prefill-stat">
+            <span class="episode-prefill-label">{{ t("Skipped") }}</span>
+            <strong>{{ episodePrefill.status.value?.skipped ?? 0 }}</strong>
+          </span>
+          <span class="episode-prefill-stat">
+            <span class="episode-prefill-label">{{ t("Failed") }}</span>
+            <strong>{{ episodePrefill.status.value?.failed ?? 0 }}</strong>
+          </span>
+        </div>
+        <div
+          v-if="
+            episodePrefill.status.value?.current_series ||
+            episodePrefill.status.value?.current_episode
+          "
+          class="episode-prefill-current"
+        >
+          <p v-if="episodePrefill.status.value?.current_series">
+            <span class="episode-prefill-label">{{ t("Current series") }}</span>
+            {{ episodePrefill.status.value.current_series }}
+          </p>
+          <p v-if="episodePrefill.status.value?.current_episode">
+            <span class="episode-prefill-label">{{ t("Current episode") }}</span>
+            {{ episodePrefill.status.value.current_episode }}
+          </p>
+        </div>
+        <v-alert
+          v-if="episodePrefillError"
+          type="error"
+          variant="tonal"
+          density="compact"
+          class="episode-prefill-alert"
+        >
+          {{ tServer(episodePrefillError) }}
+        </v-alert>
+        <div
+          v-if="(episodePrefill.status.value?.pending_afterworks?.length ?? 0) > 0"
+          class="episode-prefill-section"
+        >
+          <p class="episode-prefill-subtitle">{{ t("Pending afterworks") }}</p>
+          <ul class="episode-prefill-list">
+            <li
+              v-for="item in episodePrefill.status.value?.pending_afterworks ?? []"
+              :key="`${item.path}-${item.kind}`"
+            >
+              <span class="episode-prefill-path">{{ item.path }}</span>
+              <span v-if="item.kind" class="muted small-note"> · {{ tServer(item.kind) }}</span>
+              <span class="muted small-note">
+                · {{ t("{count} attempts", { count: item.attempts }) }}
+              </span>
+              <span v-if="item.error" class="episode-prefill-error">
+                · {{ tServer(item.error) }}
+              </span>
+            </li>
+          </ul>
+        </div>
+        <div
+          v-if="(episodePrefill.status.value?.provider_notices?.length ?? 0) > 0"
+          class="episode-prefill-section"
+        >
+          <p class="episode-prefill-subtitle">{{ t("Provider notices") }}</p>
+          <ul class="episode-prefill-list">
+            <li
+              v-for="(notice, index) in episodePrefill.status.value?.provider_notices ?? []"
+              :key="`${index}-${notice}`"
+            >
+              {{ tServer(notice) }}
+            </li>
+          </ul>
+        </div>
+      </v-card>
+
       <v-card class="content-card" elevation="0">
         <AiSearch view="series" :apply="library.openSeriesWith" />
         <FilterBar :active="activeSeriesFilters">
@@ -1659,6 +1833,21 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                         })
                       : t("Prefill series ratings")
                   }}
+                </RowActionBtn>
+                <RowActionBtn
+                  v-if="isAdmin"
+                  tone="neutral"
+                  icon="mdi-television-play"
+                  :disabled="episodePrefill.starting.value"
+                  :loading="episodePrefill.starting.value"
+                  :title="
+                    episodePrefill.status.value?.running
+                      ? t('Automatic episode assignment is running')
+                      : t('Automatically fill missing season and episode identities in NFOs')
+                  "
+                  @click="isAdmin && episodePrefill.start()"
+                >
+                  {{ episodePrefillButtonLabel }}
                 </RowActionBtn>
                 <RowActionBtn
                   tone="neutral"
@@ -2498,5 +2687,101 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
   color: var(--tone-primary-fg);
   font-size: var(--text-xs);
   font-weight: 700;
+}
+
+.episode-prefill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.episode-prefill-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.episode-prefill-heading {
+  margin: 0;
+  min-width: 0;
+}
+
+.episode-prefill-phase {
+  margin: 2px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.episode-prefill-progress {
+  margin: 0;
+}
+
+.episode-prefill-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--text-sm);
+}
+
+.episode-prefill-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.episode-prefill-label {
+  color: var(--muted, #6b7a74);
+  font-size: var(--text-xs);
+}
+
+.episode-prefill-current,
+.episode-prefill-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+
+.episode-prefill-current p,
+.episode-prefill-subtitle {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.episode-prefill-subtitle {
+  font-weight: 600;
+}
+
+.episode-prefill-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-sm);
+}
+
+.episode-prefill-list li {
+  overflow-wrap: anywhere;
+}
+
+.episode-prefill-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  word-break: break-all;
+}
+
+.episode-prefill-error {
+  color: var(--tone-error-fg);
+}
+
+.episode-prefill-alert {
+  margin: 0;
 }
 </style>

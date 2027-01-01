@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getLibrary, getLibrarySeries, saveConfig } from "./api";
+import {
+  cancelSeriesEpisodesPrefill,
+  getLibrary,
+  getLibrarySeries,
+  getSeriesEpisodesPrefill,
+  saveConfig,
+  startSeriesEpisodesPrefill,
+} from "./api";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,6 +20,45 @@ describe("timer service API", () => {
     ));
 
     await expect(saveConfig("server: {}\n")).rejects.toThrow("invalid media search path");
+  });
+
+  it("calls the series episode prefill endpoints with their HTTP methods", async () => {
+    const payload = {
+      running: false,
+      phase: null,
+      total: 0,
+      done: 0,
+      applied: 0,
+      skipped: 0,
+      failed: 0,
+      current_series: null,
+      current_episode: null,
+      error: null,
+      started_at: null,
+      finished_at: null,
+      cancelled: false,
+      pending_afterworks: [],
+      provider_notices: [],
+    };
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getSeriesEpisodesPrefill()).resolves.toEqual(payload);
+    await expect(startSeriesEpisodesPrefill()).resolves.toEqual(payload);
+    await expect(cancelSeriesEpisodesPrefill()).resolves.toEqual(payload);
+
+    expect(fetchMock.mock.calls.map(([path, init]) => [path, init?.method])).toEqual([
+      ["/api/library/series/episodes/prefill", undefined],
+      ["/api/library/series/episodes/prefill", "POST"],
+      ["/api/library/series/episodes/prefill", "DELETE"],
+    ]);
   });
 
   it("serializes the series catalog query and preserves its page metadata", async () => {
