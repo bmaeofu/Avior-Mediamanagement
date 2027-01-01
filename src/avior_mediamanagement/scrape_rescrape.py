@@ -68,6 +68,7 @@ class _Preview(BaseModel, strict=True):
     recording_info: str | None
     recording_plot: str | None
     view: Literal["titles", "episodes"]
+    suggested_id: str | None = None
     has_more: bool
     has_unassessed: bool
     candidates: list[_Candidate]

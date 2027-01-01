@@ -520,6 +520,11 @@ class CandidateEpisodes(CandidateSession):
     season: int = Field(ge=0)
 
 
+class CandidateSuggest(CandidateSession):
+    op: Literal["suggest"]
+    series_id: str = Field(min_length=1)
+
+
 class ManualSelection(CandidateSession):
     candidate_id: str = Field(min_length=1)
 
@@ -6894,7 +6899,7 @@ def create_app(
 
     @app.post("/api/library/scrape-discrepancies/candidates", status_code=202)
     async def post_candidates(
-        request: Request, payload: CandidateSearch | CandidateUpdate | CandidateEpisodes,
+        request: Request, payload: CandidateSearch | CandidateUpdate | CandidateEpisodes | CandidateSuggest,
     ):
         user = require_library_admin(request)
         if isinstance(payload, CandidateSearch):

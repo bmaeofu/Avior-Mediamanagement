@@ -26,6 +26,7 @@ export type ScrapeCandidateRequest = { path: string } & (
   | { op: "search" }
   | { op: "more" | "assess" | "titles"; session: string }
   | { op: "episodes"; session: string; series_id: string; season: number }
+  | { op: "suggest"; session: string; series_id: string }
 );
 
 export interface ScrapePreview {
@@ -41,6 +42,7 @@ export interface ScrapePreview {
   recording_info: string | null;
   recording_plot: string | null;
   view: "titles" | "episodes";
+  suggested_id?: string | null;
   has_more: boolean;
   has_unassessed: boolean;
   candidates: ScrapeCandidate[];

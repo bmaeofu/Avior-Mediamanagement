@@ -85,6 +85,9 @@ const selection = computed(() => {
           {{ progress }}
           <v-progress-linear indeterminate color="primary" />
         </div>
+        <p v-if="dialog.suggestion" class="suggestion-note" role="status">
+          {{ t("Suggested from recording title: {selection}", { selection }) }}
+        </p>
         <div v-if="show" class="manual-actions">
           <v-btn v-if="dialog.series" variant="text" prepend-icon="mdi-arrow-left" :disabled="!dialog.idle" @click="dialog.request('titles')">
             {{ t("Back") }}
@@ -97,6 +100,9 @@ const selection = computed(() => {
           />
           <span v-else>{{ t("No seasons available.") }}</span>
         </div>
+        <p v-if="dialog.series && !dialog.suggestion && preview?.view === 'titles' && dialog.idle" class="dt-subtitle" role="status">
+          {{ t("No episode suggestion found. Choose a season.") }}
+        </p>
         <p v-if="preview && dialog.idle" class="dt-subtitle" role="status" aria-live="polite">{{ hitCount }}</p>
         <DataTable
           v-if="preview && (dialog.rows.length || dialog.idle)" :key="preview.view"

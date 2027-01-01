@@ -17,6 +17,7 @@ import {
 import { useAppState } from "../composables/useAppState";
 import { useManualScrape } from "../composables/useManualScrape";
 import ManualScrapeDialog from "../components/dialogs/ManualScrapeDialog.vue";
+import LibraryMoveDialog from "./LibraryMoveDialog.vue";
 import { TYPING_PAUSE_MS } from "../composables/formatters";
 import { useDebouncedRef } from "../composables/useDebounce";
 import { t, tServer } from "../i18n";
@@ -29,7 +30,7 @@ import HousekeepingView from "./HousekeepingView.vue";
 import SectionHeader from "../components/ui/SectionHeader.vue";
 import SubTabs from "../components/ui/SubTabs.vue";
 
-const { core, dialogs, housekeeping } = useAppState();
+const { core, dialogs, housekeeping, library } = useAppState();
 
 const section = housekeeping.maintenanceSection;
 const sectionTabs = computed(() => [
@@ -269,6 +270,15 @@ async function startSelection(action: SelectionAction): Promise<void> {
   }
 }
 
+function openMove(): void {
+  if (!hasSelection.value || selectionBusy.value) return;
+  const paths = selectedPaths.value;
+  const label = paths.length === 1
+    ? (paths[0].split(/[\\/]/).pop() ?? paths[0])
+    : t("{count} recordings", { count: paths.length });
+  void library.openLibraryMove(paths, false, label);
+}
+
 async function markOkSelected(): Promise<void> {
   actionError.value = null;
   actionMessage.value = null;
@@ -414,6 +424,13 @@ onBeforeUnmount(stopPolls);
 watch(rootQuery, () => void loadDiscrepancies());
 watch(titleQuery, () => void loadDiscrepancies());
 watch(filtersQuery, () => void loadDiscrepancies());
+watch(() => library.libraryMoveOpen.value, (open, wasOpen) => {
+  if (active && wasOpen && !open) {
+    selectedKeys.value = new Set();
+    activePath.value = null;
+    void loadDiscrepancies();
+  }
+});
 </script>
 
 <template>
@@ -521,6 +538,15 @@ watch(filtersQuery, () => void loadDiscrepancies());
           @click="startSelection('add_rating')"
         >
           {{ t("Add rating selected") }}
+        </RowActionBtn>
+        <RowActionBtn
+          tone="neutral"
+          icon="mdi-folder-move-outline"
+          :disabled="!hasSelection || selectionBusy"
+          :title="hasSelection ? t('Move selected recordings') : t('Select rows first')"
+          @click="openMove"
+        >
+          {{ t("Move") }}
         </RowActionBtn>
         <RowActionBtn
           tone="success"
@@ -645,6 +671,7 @@ watch(filtersQuery, () => void loadDiscrepancies());
     </HousekeepingView>
 
     <ManualScrapeDialog v-if="manual.path" :dialog="manual" :warning="actionError" />
+    <LibraryMoveDialog />
 
     <v-dialog v-model="deleteConfirmOpen" max-width="640" persistent>
       <v-card class="dialog-shell">

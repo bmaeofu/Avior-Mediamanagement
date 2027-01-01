@@ -47,17 +47,55 @@ describe("ManualScrapeDialog", () => {
     expect(order()).toEqual(["d", "film", "c", "b"]);
   });
 
-  it("does not write series and requests only the chosen season, including specials", async () => {
+  it("suggests the matching episode from the recording title and selects it", async () => {
+    const series: ScrapeCandidate = { ...movie, kind: "series", id: "show", seasons: [1, 2] };
+    const episode: ScrapeCandidate = {
+      ...movie, kind: "episode", id: "ep", series_title: "Show", season: 2, episode: 3,
+    };
+    const { dialog, fetch } = setup([series]);
+    await dialog.open(["a.mkv"]);
+    fetch.mockResolvedValueOnce(response({ session: "s" }))
+      .mockResolvedValueOnce(response({
+        ...preview, view: "episodes", candidates: [episode], suggested_id: "ep",
+      }));
+    await dialog.select(series);
+    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({
+      op: "suggest", path: "a.mkv", session: "s", series_id: "show",
+    });
+    expect(dialog.suggestion?.id).toBe("ep");
+    expect(dialog.selectedRow?.id).toBe("ep");
+    expect(dialog.canApply).toBe(true);
+    fetch.mockResolvedValueOnce(response({ session: "s" }))
+      .mockResolvedValueOnce(response({
+        ...preview, view: "episodes", candidates: [episode], suggested_id: null,
+      }));
+    await dialog.episodes(1);
+    expect(JSON.parse(String(fetch.mock.calls[4][1]?.body))).toEqual({
+      op: "episodes", path: "a.mkv", session: "s", season: 1, series_id: "show",
+    });
+    expect(dialog.suggestion).toBeNull();
+    expect(dialog.selectedRow).toBeNull();
+    fetch.mockResolvedValueOnce(response({ session: "s" }))
+      .mockResolvedValueOnce(response({ ...preview, candidates: [movie], suggested_id: null }));
+    await dialog.request("titles");
+    expect(dialog.rows[0].id).toBe("film");
+    expect(dialog.selectedRow).toBeNull();
+  });
+
+  it("does not write series and requests only the chosen season when no suggestion matches", async () => {
     const series: ScrapeCandidate = { ...movie, kind: "series", id: "show", seasons: [0, 1] };
     const { dialog, fetch } = setup([series]);
     await dialog.open(["a.mkv"]);
-    dialog.select(series);
-    expect(dialog.canApply).toBe(false);
     fetch.mockResolvedValueOnce(response({ session: "s" }))
-      .mockResolvedValueOnce(response({ ...preview, view: "episodes", candidates: [] }))
+      .mockResolvedValueOnce(response({ ...preview, candidates: [series], suggested_id: null }));
+    await dialog.select(series);
+    expect(dialog.canApply).toBe(false);
+    expect(dialog.suggestion).toBeNull();
+    fetch.mockResolvedValueOnce(response({ session: "s" }))
+      .mockResolvedValueOnce(response({ ...preview, view: "episodes", candidates: [], suggested_id: null }))
       .mockResolvedValueOnce(response({ session: "s" })).mockResolvedValueOnce(response(preview));
     await dialog.episodes(0);
-    expect(JSON.parse(String(fetch.mock.calls[2][1]?.body))).toEqual({
+    expect(JSON.parse(String(fetch.mock.calls[4][1]?.body))).toEqual({
       op: "episodes", path: "a.mkv", session: "s", season: 0, series_id: "show",
     });
     expect(dialog.selectedRow).toBeNull();

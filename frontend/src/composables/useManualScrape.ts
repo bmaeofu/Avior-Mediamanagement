@@ -24,12 +24,13 @@ export interface ManualScrapeState {
   selectedRow: ScrapeCandidate | null;
   series: ScrapeCandidate | null;
   season: number | null;
+  suggestion: ScrapeCandidate | null;
   idle: boolean;
   canApply: boolean;
   kinds: Record<ScrapeCandidate["kind"], string>;
   columns: DataTableColumn<ScrapeCandidate>[];
   source(row: ScrapeCandidate): string;
-  select(row: ScrapeCandidate): void;
+  select(row: ScrapeCandidate): Promise<void>;
   close(): void;
   skip(): Promise<void>;
   request(op: ScrapeCandidateRequest["op"]): Promise<void>;
@@ -52,12 +53,13 @@ export function useManualScrape(
   const starting = ref(false);
   const series = shallowRef<ScrapeCandidate | null>(null);
   const season = ref<number | null>(null);
+  const suggestion = ref<ScrapeCandidate | null>(null);
   let session = "";
   let selectionVersion = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const rows = computed(() => preview.value?.candidates ?? []);
-  const { selectedKey, selectedRow, select, clear } = useRowSelection(() => rows.value, row => row.id);
+  const { selectedKey, selectedRow, select: choose, clear } = useRowSelection(() => rows.value, row => row.id);
   const idle = computed(() => !loading.value && !pending.value && !error.value && !!preview.value);
   const canApply = computed(() => idle.value && !!selectedRow.value && selectedRow.value.kind !== "series");
   const kinds = computed(() => ({ movie: t("Movie"), series: t("TV series"), episode: t("Episode") }));
@@ -93,6 +95,7 @@ export function useManualScrape(
     preview.value = null;
     series.value = null;
     season.value = null;
+    suggestion.value = null;
     loading.value = false;
     error.value = "";
     confirming.value = false;
@@ -137,6 +140,13 @@ export function useManualScrape(
         timer = setTimeout(() => void status(version, id), 1000);
       } else {
         loading.value = false;
+        const suggested = state.suggested_id
+          ? state.candidates.find(row => row.id === state.suggested_id && row.kind !== "series") ?? null
+          : null;
+        if (suggested) {
+          suggestion.value = suggested;
+          choose(suggested);
+        }
         if (state.error || state.stage === "error") error.value = tServer(state.error) || t("Search failed.");
       }
     } catch (err) {
@@ -152,12 +162,18 @@ export function useManualScrape(
     if (op === "episodes") {
       if (!series.value || season.value === null) return;
       body = { op, path: recording, session, series_id: series.value.id, season: season.value };
+      suggestion.value = null;
+      clear();
+    } else if (op === "suggest") {
+      if (!series.value) return;
+      body = { op, path: recording, session, series_id: series.value.id };
       clear();
     } else if (op === "search") body = { op, path: recording };
     else body = { op, path: recording, session };
     if (op === "titles") {
       series.value = null;
       season.value = null;
+      suggestion.value = null;
       clear();
     }
     loading.value = true;
@@ -176,11 +192,30 @@ export function useManualScrape(
     }
   }
 
+  async function select(row: ScrapeCandidate): Promise<void> {
+    if (row.kind !== "series") {
+      suggestion.value = null;
+      if (row.kind === "movie") {
+        series.value = null;
+        season.value = null;
+      }
+      choose(row);
+      return;
+    }
+    if (!idle.value) return;
+    series.value = row;
+    season.value = null;
+    suggestion.value = null;
+    clear();
+    await request("suggest");
+  }
+
   async function episodes(number: number) {
     const show = series.value ?? selectedRow.value;
     if (!idle.value || show?.kind !== "series" || !show.seasons.includes(number)) return;
     series.value = show;
     season.value = number;
+    suggestion.value = null;
     await request("episodes");
   }
 
@@ -231,7 +266,7 @@ export function useManualScrape(
 
   return reactive({
     open, close, skip, request, episodes, select, apply, finish, path, index, total: computed(() => queue.value.length),
-    rows, selectedKey, selectedRow, series, season, preview, error, loading, confirming, pending, starting,
-    idle, canApply, kinds, source, columns,
+    rows, selectedKey, selectedRow, series, season, suggestion, preview, error, loading, confirming, pending,
+    starting, idle, canApply, kinds, source, columns,
   });
 }

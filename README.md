@@ -554,6 +554,8 @@ In **Scrape Discrepancies**, use the **Recommendation** dropdown to show matchin
 
 **Add rating selected** updates existing NFOs. **Rescrape selected** creates new NFOs and then runs Add Rating. Both actions send only the action and selected library paths to Avior-Dedup. Avior-Dedup owns plot options and score thresholds; it uses the same central LLM service for model calls. Save selection settings in Avior-Dedup's Scraper and Add Rating forms. Changes apply to the next job without redeploying Mediamanagement. Remove the obsolete `maintenance.scrape` block from older YAML files before upgrading.
 
+**Move** opens the same destination-directory dialog as the Media Library for the checked recordings. It moves each selected recording and its sidecars through `/api/library/move`; the dialog lists errors or skipped files and leaves those rows selected. Successful moves clear the selection and refresh the discrepancy list. The action is admin-only and uses the configured media share.
+
 In Mediamanagement set `AVIOR_DEDUP_URL` to the server's base URL, e.g. `http://avior-dedup:8642` on a shared Docker network or `http://<server>:10011` via the published port. Both services must see the same recordings at identical `/media` paths. Deploy Avior-Dedup first.
 
 `AVIOR_DEDUP_API_TOKEN` is optional. Leave it unset in both stacks only on a trusted, isolated network: anyone who can reach Avior-Dedup can then start and inspect selection jobs. To require authentication, set the same random secret in both stacks and use a trusted network or HTTPS.
@@ -577,7 +579,13 @@ production year comes from the recording's `.txt`, or the classic EPG
 block in its `.log` only if `.txt` is absent. The search accepts movies
 and episodes up to four years earlier or later, including both endpoints.
 Unknown years do not exclude matches. Select a series and season to see
-episodes; the series premiere year is not a filter.
+episodes; the series premiere year is not a filter. When a series is
+selected, Avior-Dedup automatically searches its seasons for an episode
+whose title matches the recording's `.txt` `Info=` value or the file name
+and preselects that episode. The dialog shows the suggestion and keeps
+the **Back** button available if it is wrong; changing the season still
+loads the manual episode choice. If no title match is found, the season
+selector remains ready for a manual choice.
 
 The dialog shows the number of matches that satisfy the search conditions
 and the selected season. While more provider pages remain, this is a lower
@@ -593,6 +601,10 @@ You can confirm a low-scoring or unassessed match.
 chosen movie or episode and its available ratings. The library index then
 refreshes that recording without a full scan. If only the refresh fails,
 the NFO is already saved. Do not submit the write again.
+The manual preview API accepts `op: "suggest"` with `path`, `session` and
+`series_id`; the preview then loads the matching season, returns
+`suggested_id` for the preselected episode, or returns the original title
+list when no title match is found.
 
 Admin API under `/api/library/scrape-discrepancies`: `POST /candidates`
 starts a search or continues a preview; `GET` and `DELETE /candidates/{session}`

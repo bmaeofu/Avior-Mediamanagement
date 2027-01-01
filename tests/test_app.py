@@ -797,7 +797,7 @@ def _manual_preview(client, path):
 
 
 def test_manual_scrape_preview_ownership_and_admin(manual_scrape):
-    client, app, path, other, calls, _ = manual_scrape
+    client, app, path, other, calls, status = manual_scrape
     url = _SCRAPE + "/candidates"
     assert client.post(url, json={"op": "search", "path": "/outside"}).status_code == 404
     assert client.post(url, json={"op": "search", "path": path, "url": "bad"}).status_code == 422
@@ -808,6 +808,13 @@ def test_manual_scrape_preview_ownership_and_admin(manual_scrape):
     assert calls[-1] == ("POST", "/api/selection/candidates", follow)
     preview = client.get(f"{url}/{session}").json()
     assert preview["source_year"] == 2020 and preview["candidates"][0]["plot_sim_score"] == 0.82
+    suggest = {"op": "suggest", "series_id": "series:5", "session": session, "path": path}
+    assert client.post(url, json=suggest).status_code == 202
+    assert calls[-1] == ("POST", "/api/selection/candidates", suggest)
+    status["suggested_id"] = "episode:56"
+    preview = client.get(f"{url}/{session}").json()
+    assert preview["suggested_id"] == "episode:56"
+    status.pop("suggested_id")
     assert client.post(url, json={**follow, "season": False}).status_code == 422
     assert client.post(url, json={**follow, "op": "titles"}).status_code == 422
     manual = {"session": session, "candidate_id": "episode:56", "path": path}
@@ -822,7 +829,7 @@ def test_manual_scrape_preview_ownership_and_admin(manual_scrape):
         assert client.delete(f"{url}/{session}").status_code == expected
         assert client.post(url, json=follow).status_code == expected
         assert client.post(_SCRAPE + "/manual", json=manual).status_code == expected
-    assert len(calls) == 3
+    assert len(calls) == 5
 
 
 @pytest.mark.parametrize("field", ["path", "session"])
