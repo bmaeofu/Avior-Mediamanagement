@@ -50,6 +50,10 @@ _FIELDS = (
     "nfo_score",
     "nfo_status",
     "nfo_mtime",
+    "txt_mtime",
+    "log_mtime",
+    "sidecar_signature",
+    "sidecar_scanned",
     "year_diff",
     "plot_sim_score",
     "nfo_score_type",
@@ -131,6 +135,10 @@ class LibraryMetadataIndex:
                     nfo_score REAL,
                     nfo_status TEXT,
                     nfo_mtime REAL,
+                    txt_mtime REAL,
+                    log_mtime REAL,
+                    sidecar_signature TEXT,
+                    sidecar_scanned INTEGER DEFAULT 0,
                     year_diff INTEGER,
                     plot_sim_score REAL,
                     nfo_score_type TEXT,
@@ -173,6 +181,10 @@ class LibraryMetadataIndex:
                 ("nfo_score", "REAL"),
                 ("nfo_status", "TEXT"),
                 ("nfo_mtime", "REAL"),
+                ("txt_mtime", "REAL"),
+                ("log_mtime", "REAL"),
+                ("sidecar_signature", "TEXT"),
+                ("sidecar_scanned", "INTEGER DEFAULT 0"),
                 ("year_diff", "INTEGER"),
                 ("plot_sim_score", "REAL"),
                 ("nfo_score_type", "TEXT"),
@@ -525,6 +537,28 @@ class LibraryMetadataIndex:
                     " genre_checked = ? WHERE path = ? AND video_mtime = ?",
                     values,
                 )
+
+    def update_sidecar_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
+        """Record the scanned sidecar version without parsing their contents."""
+        values = (
+            (
+                row.get("txt_mtime"),
+                row.get("log_mtime"),
+                row.get("sidecar_signature"),
+                row.get("path"),
+                row.get("video_mtime"),
+            )
+            for row in rows
+        )
+        with closing(sqlite3.connect(self.path)) as connection:
+            with connection:
+                connection.executemany(
+                    "UPDATE library_metadata SET txt_mtime = ?, log_mtime = ?,"
+                    " sidecar_signature = ?, sidecar_scanned = 1"
+                    " WHERE path = ? AND video_mtime = ?",
+                    values,
+                )
+
 
     def update_discrepancy_batch(self, rows: Sequence[Mapping[str, object]]) -> None:
         """Fill the stored .nfo comparison values of current rows, once."""

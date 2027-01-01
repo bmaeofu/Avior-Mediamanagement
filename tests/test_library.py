@@ -85,6 +85,67 @@ def test_an_old_directory_cache_relists_and_reads_the_current_nfo_time(tmp_path:
     assert updated.by_path[video.as_posix()].nfo_modified == newer
 
 
+def test_scan_carries_all_sidecar_metadata_into_the_index(tmp_path: Path) -> None:
+    import os
+
+    from avior_mediamanagement.library import library_from_payload, library_payload
+
+    root = tmp_path / "media" / "tv"
+    video = make_recording(root, "Film")
+    txt = root / "Film.txt"
+    log = root / "Film.log"
+    older_log = root / "Film.mkv.log"
+    nfo = root / "Film.nfo"
+    plot = root / "Film.plot.txt"
+    poster = root / "Film-poster.jpg"
+    for path in (txt, log, older_log, nfo, plot, poster):
+        path.write_bytes(b"sidecar")
+    newer = log.stat().st_mtime + 10
+    os.utime(log, (newer, newer))
+    cache: dict[str, dict[str, object]] = {}
+
+    index = scan_library([root], directory_cache=cache)
+    scanned = index.by_path[video.as_posix()]
+
+    assert scanned.sidecars_scanned
+    assert scanned.txt_modified == txt.stat().st_mtime
+    assert scanned.log_modified == newer
+    assert scanned.sidecar_signature
+    assert scanned.nfo_modified == nfo.stat().st_mtime
+    restored = library_from_payload(library_payload(index))
+    assert restored is not None
+    assert restored.by_path[video.as_posix()].sidecar_signature == scanned.sidecar_signature
+    assert restored.by_path[video.as_posix()].sidecars_scanned
+
+    # A sibling that no metadata parser knows (Kodi artwork) still changes the
+    # fingerprint; replacing the cached directory forces a fresh listing.
+    cache.clear()
+    poster.write_bytes(b"new poster")
+    newer = poster.stat().st_mtime + 10
+    os.utime(poster, (newer, newer))
+    next_index = scan_library([root], directory_cache=cache)
+    assert next_index.by_path[video.as_posix()].sidecar_signature != scanned.sidecar_signature
+
+
+def test_an_old_directory_cache_relists_and_reads_the_current_sidecar_time(tmp_path: Path) -> None:
+    root = tmp_path / "media" / "tv"
+    video = make_recording(root, "Film")
+    txt = root / "Film.txt"
+    txt.write_bytes(b"old")
+    cache: dict[str, dict[str, object]] = {}
+    scan_library([root], directory_cache=cache)
+    cache[str(root)].pop("sidecar_modified")
+    older = txt.stat().st_mtime
+    import os
+
+    newer = older + 100
+    os.utime(txt, (newer, newer))
+
+    updated = scan_library([root], directory_cache=cache)
+
+    assert updated.by_path[video.as_posix()].txt_modified == newer
+
+
 def test_scan_does_not_open_sidecars(tmp_path: Path) -> None:
     """The walk must stay a name-only pass; sidecars are not read at all."""
     root = tmp_path / "media" / "tv"

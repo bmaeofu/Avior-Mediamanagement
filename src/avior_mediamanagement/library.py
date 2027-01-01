@@ -7,6 +7,7 @@ from typing import NamedTuple, Sequence
 import hashlib
 import os
 import re
+import stat
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -157,6 +158,14 @@ class MovieFile:
     modified: float | None = None
     # Modification time of the .nfo beside this recording, None when absent.
     nfo_modified: float | None = None
+    # Modification times of the text sidecars that feed metadata extraction.
+    txt_modified: float | None = None
+    log_modified: float | None = None
+    # Fingerprint of every sibling sidecar (text, NFO, plot, artwork, subtitles).
+    # Unknown sidecars update this fingerprint without forcing a metadata read.
+    sidecar_signature: str | None = None
+    # False for an old library payload or hand-built entry: no scan comparison.
+    sidecars_scanned: bool = False
     # Search matches this name ahead of the file stem. Only a recording
     # still in the pool needs it: its file uses DVBViewer's scheme, while the
     # library name Avior-Go will write is built from the sidecar.
@@ -908,6 +917,10 @@ def index_entry(
     modified: float | None = None,
     *,
     nfo_modified: float | None = None,
+    txt_modified: float | None = None,
+    log_modified: float | None = None,
+    sidecar_signature: str | None = None,
+    sidecars_scanned: bool = False,
 ) -> MovieFile:
     """Library entry from the file name alone.
 
@@ -943,6 +956,10 @@ def index_entry(
         audio_channels=(),
         modified=modified,
         nfo_modified=nfo_modified,
+        txt_modified=txt_modified,
+        log_modified=log_modified,
+        sidecar_signature=sidecar_signature,
+        sidecars_scanned=sidecars_scanned,
     )
 
 
@@ -1079,6 +1096,7 @@ def scan_library(
                 and isinstance(cached.get("sizes"), dict)
                 and isinstance(cached.get("modified"), dict)
                 and isinstance(cached.get("nfo_modified"), dict)
+                and isinstance(cached.get("sidecar_modified"), dict)
                 and isinstance(cached.get("listed_at"), (int, float))
                 and time.time() - float(cached["listed_at"]) < 1800
             ):
@@ -1087,6 +1105,7 @@ def scan_library(
                 sizes = dict(cached.get("sizes") or {})
                 modified_times = dict(cached.get("modified") or {})
                 nfo_modified_times = dict(cached.get("nfo_modified") or {})
+                sidecar_info = dict(cached.get("sidecar_modified") or {})
             else:
                 try:
                     with os.scandir(directory) as entries:
@@ -1099,8 +1118,10 @@ def scan_library(
                 sizes = {}
                 modified_times = {}
                 nfo_modified_times = {}
+                sidecar_entries: list[tuple[str, float]] = []
                 for entry in collected:
-                    if entry.name.casefold().endswith(LIBRARY_SUFFIXES):
+                    name_folded = entry.name.casefold()
+                    if name_folded.endswith(LIBRARY_SUFFIXES):
                         files.append(entry.name)
                         try:
                             # Windows answers this from the directory listing it
@@ -1112,19 +1133,60 @@ def scan_library(
                             record_walk_error(exc)
                         continue
                     try:
-                        is_directory = entry.is_dir(follow_symlinks=False)
+                        stat_result = entry.stat(follow_symlinks=False)
                     except OSError as exc:
                         record_walk_error(exc)
                         continue
-                    if is_directory:
+                    if stat.S_ISDIR(stat_result.st_mode):
                         subdirectories.append(entry.name)
-                    elif entry.name.casefold().endswith(".nfo"):
-                        try:
-                            nfo_modified_times[entry.name.casefold()] = entry.stat(
-                                follow_symlinks=False
-                            ).st_mtime
-                        except OSError as exc:
-                            record_walk_error(exc)
+                        continue
+                    # Every non-recording entry was already stat'ed to tell
+                    # directories apart. Keep every sibling's mtime in the same
+                    # pass: no sidecar content is opened and no extra round trip
+                    # is made.
+                    sidecar_entries.append((name_folded, stat_result.st_mtime))
+                    if name_folded.endswith(".nfo"):
+                        nfo_modified_times[name_folded] = stat_result.st_mtime
+                base_to_videos: dict[str, list[str]] = {}
+                for name in files:
+                    base_to_videos.setdefault(Path(name).stem.casefold(), []).append(name)
+                sidecar_groups: dict[str, list[tuple[str, float]]] = {
+                    base: [] for base in base_to_videos
+                }
+                for sidecar_name, modified_time in sidecar_entries:
+                    for index in range(len(sidecar_name) - 1, 0, -1):
+                        if sidecar_name[index] not in ".-":
+                            continue
+                        base = sidecar_name[:index]
+                        if base in sidecar_groups:
+                            sidecar_groups[base].append((sidecar_name, modified_time))
+                            break
+                sidecar_info: dict[str, list[object]] = {}
+                for base, video_names in base_to_videos.items():
+                    group = sidecar_groups[base]
+                    by_name = dict(group)
+                    txt_modified = by_name.get(base + ".txt")
+                    log_modified = next(
+                        (
+                            by_name[base + suffix]
+                            for suffix in _LOG_SIDECAR_SUFFIXES
+                            if base + suffix in by_name
+                        ),
+                        None,
+                    )
+                    signature = (
+                        hashlib.sha1(
+                            "\n".join(
+                                f"{name}:{modified!r}"
+                                for name, modified in sorted(group)
+                            ).encode("utf-8")
+                        ).hexdigest()
+                        if group
+                        else ""
+                    )
+                    value = [txt_modified, log_modified, signature]
+                    for video_name in video_names:
+                        sidecar_info[video_name.casefold()] = value
                 if directory_cache is not None:
                     directory_cache[key] = {
                         "mtime": modified,
@@ -1133,6 +1195,7 @@ def scan_library(
                         "sizes": sizes,
                         "modified": modified_times,
                         "nfo_modified": nfo_modified_times,
+                        "sidecar_modified": sidecar_info,
                         "listed_at": time.time(),
                     }
             root_bytes_total = sum(sizes.get(name, 0) for name in files)
@@ -1141,6 +1204,12 @@ def scan_library(
             for name in files:
                 path = Path(directory) / name
                 nfo_name = path.with_suffix(".nfo").name.casefold()
+                info = sidecar_info.get(name.casefold())
+                if isinstance(info, (list, tuple)) and len(info) == 3:
+                    txt_modified, log_modified, signature = info
+                else:
+                    txt_modified = log_modified = None
+                    signature = ""
                 try:
                     movies_by_path[str(path)] = index_entry(
                         path,
@@ -1148,6 +1217,10 @@ def scan_library(
                         series_banners,
                         modified_times.get(name),
                         nfo_modified=nfo_modified_times.get(nfo_name),
+                        txt_modified=txt_modified,
+                        log_modified=log_modified,
+                        sidecar_signature=signature,
+                        sidecars_scanned=True,
                     )
                 except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
                     errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
@@ -1203,6 +1276,10 @@ def library_payload(index: LibraryIndex) -> dict[str, object]:
                 "txt_duration_minutes": movie.txt_duration_minutes,
                 "modified": movie.modified,
                 "nfo_modified": movie.nfo_modified,
+                "txt_modified": movie.txt_modified,
+                "log_modified": movie.log_modified,
+                "sidecar_signature": movie.sidecar_signature,
+                "sidecars_scanned": movie.sidecars_scanned,
                 "metadata": (
                     None
                     if movie.metadata is None
@@ -1268,6 +1345,10 @@ def library_from_payload(payload: object) -> LibraryIndex | None:
                 txt_duration_minutes=entry.get("txt_duration_minutes"),
                 modified=entry.get("modified"),
                 nfo_modified=entry.get("nfo_modified"),
+                txt_modified=entry.get("txt_modified"),
+                log_modified=entry.get("log_modified"),
+                sidecar_signature=entry.get("sidecar_signature"),
+                sidecars_scanned=bool(entry.get("sidecars_scanned")),
             )
         )
     scanned_at = payload.get("scanned_at")

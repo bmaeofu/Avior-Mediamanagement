@@ -116,6 +116,10 @@ def read_movie_metadata(
         "nfo_score": nfo.score,
         "nfo_status": nfo.status,
         "nfo_mtime": movie.nfo_modified,
+        "txt_mtime": movie.txt_modified if movie.sidecars_scanned else None,
+        "log_mtime": movie.log_modified if movie.sidecars_scanned else None,
+        "sidecar_signature": movie.sidecar_signature if movie.sidecars_scanned else None,
+        "sidecar_scanned": 1 if movie.sidecars_scanned else 0,
         "year_diff": nfo.year_diff,
         "plot_sim_score": nfo.plot_sim_score,
         "nfo_score_type": nfo.score_type,
@@ -153,6 +157,28 @@ def read_movie_metadata(
             "missing" if facts is None else "current" if facts.current_format else "outdated"
         ),
     }
+
+
+def _legacy_sidecar_added(row: Mapping[str, object], movie: MovieFile) -> bool:
+    """Whether an old cache predates a sidecar that now exists.
+
+    The first scan after the upgrade records the baseline timestamp for every
+    existing sidecar without reading it. A newly added text or log sidecar must
+    still be read once, otherwise an old row keeps its missing metadata forever.
+    """
+    if movie.txt_modified is not None and not (
+        row.get("series_name_source")
+        or row.get("txt_title")
+        or row.get("txt_series")
+    ):
+        return True
+    if movie.log_modified is not None and row.get("log_status") in (
+        None,
+        "",
+        "missing",
+    ):
+        return True
+    return False
 
 
 class LibraryMetadataWorker:
@@ -468,6 +494,10 @@ class LibraryMetadataWorker:
                     "path": movie.path.as_posix(),
                     "video_mtime": expected_mtime,
                     "nfo_mtime": movie.nfo_modified,
+                    "txt_mtime": movie.txt_modified if movie.sidecars_scanned else None,
+                    "log_mtime": movie.log_modified if movie.sidecars_scanned else None,
+                    "sidecar_signature": movie.sidecar_signature if movie.sidecars_scanned else None,
+                    "sidecar_scanned": 1 if movie.sidecars_scanned else 0,
                     "nfo_year": details.year,
                     "nfo_runtime": details.runtime,
                     "nfo_score": details.score,
@@ -490,6 +520,9 @@ class LibraryMetadataWorker:
             )
         if rows:
             self.index.update_nfo_fields(rows)
+            sidecar_rows = [row for row in rows if row.get("sidecar_scanned")]
+            if sidecar_rows:
+                self.index.update_sidecar_batch(sidecar_rows)
         return rows
 
     def _read_video_runtime_batch(
@@ -556,6 +589,13 @@ class LibraryMetadataWorker:
             row.setdefault("nfo_scanned", 1)
             row.setdefault("nfo_detail_scanned", 1)
             row.setdefault("discrepancy_scanned", 1)
+            row.setdefault("txt_mtime", movie.txt_modified if movie.sidecars_scanned else None)
+            row.setdefault("log_mtime", movie.log_modified if movie.sidecars_scanned else None)
+            row.setdefault(
+                "sidecar_signature",
+                movie.sidecar_signature if movie.sidecars_scanned else None,
+            )
+            row.setdefault("sidecar_scanned", 1 if movie.sidecars_scanned else 0)
             try:
                 if movie.path.stat().st_mtime != expected_mtime:
                     continue
@@ -580,6 +620,7 @@ class LibraryMetadataWorker:
                 revision = self._revision
                 movies = library.movies
                 paths = [movie.path.as_posix() for movie in movies]
+                movies_by_path = {movie.path.as_posix(): movie for movie in movies}
                 nfo_modified = {
                     movie.path.as_posix(): movie.nfo_modified for movie in movies
                 }
@@ -598,6 +639,53 @@ class LibraryMetadataWorker:
                     for path, row in saved.items()
                     if row.get("nfo_mtime") != nfo_modified.get(path)
                 }
+                sidecar_changed: set[str] = set()
+                sidecar_baseline: list[dict[str, object]] = []
+                for path, row in saved.items():
+                    movie = movies_by_path.get(path)
+                    if movie is None or not movie.sidecars_scanned:
+                        continue
+                    baseline = {
+                        "path": path,
+                        "video_mtime": movie.modified,
+                        "txt_mtime": movie.txt_modified,
+                        "log_mtime": movie.log_modified,
+                        "sidecar_signature": movie.sidecar_signature,
+                    }
+                    if path in nfo_changed:
+                        # The NFO pass also stores the current sidecar values.
+                        continue
+                    if not row.get("sidecar_scanned"):
+                        if _legacy_sidecar_added(row, movie):
+                            sidecar_changed.add(path)
+                        else:
+                            sidecar_baseline.append(baseline)
+                    elif (
+                        row.get("txt_mtime") != movie.txt_modified
+                        or row.get("log_mtime") != movie.log_modified
+                    ):
+                        sidecar_changed.add(path)
+                    elif row.get("sidecar_signature") != movie.sidecar_signature:
+                        # Only a plot/artwork/other sidecar changed. Record the
+                        # new fingerprint; no log or video needs to be read.
+                        sidecar_baseline.append(baseline)
+                if sidecar_baseline:
+                    await asyncio.to_thread(
+                        self.index.update_sidecar_batch, sidecar_baseline
+                    )
+                    if self._stopping:
+                        return
+                    if revision != self._revision:
+                        continue
+                    for item in sidecar_baseline:
+                        row = saved.get(str(item["path"]))
+                        if row is not None:
+                            row.update(
+                                txt_mtime=item["txt_mtime"],
+                                log_mtime=item["log_mtime"],
+                                sidecar_signature=item["sidecar_signature"],
+                                sidecar_scanned=1,
+                            )
                 missing_series = {
                     path
                     for path, row in saved.items()
@@ -690,6 +778,7 @@ class LibraryMetadataWorker:
                     | nfo_detail_only
                     | nfo_only
                     | video_runtime_only
+                    | sidecar_changed
                     | (probe_missing if self._enrichment_requested else set())
                     | (title_year_suspect if self._enrichment_requested else set())
                 )
@@ -719,6 +808,16 @@ class LibraryMetadataWorker:
                 else:
                     pending = []
                 pending_paths = {movie.path.as_posix() for movie in pending}
+                if sidecar_changed - pending_paths:
+                    pending.extend(
+                        movie
+                        for movie in movies
+                        if movie.modified is not None
+                        and movie.path.as_posix() in sidecar_changed - pending_paths
+                    )
+                    pending_paths.update(
+                        movie.path.as_posix() for movie in pending
+                    )
                 ratings_pending = [
                     movie
                     for movie in movies

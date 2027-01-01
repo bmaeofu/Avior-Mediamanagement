@@ -4,6 +4,8 @@ import asyncio
 import threading
 from pathlib import Path
 
+import pytest
+
 from avior_mediamanagement.library import build_index, index_entry
 from avior_mediamanagement.library_metadata import LibraryMetadataIndex
 from avior_mediamanagement.library_metadata_worker import (
@@ -17,6 +19,33 @@ def movie(path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"video")
     return index_entry(path, modified=path.stat().st_mtime)
+
+
+def process_library(worker: LibraryMetadataWorker, library) -> None:
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+
+def scanned_video(root: Path, name: str = "Film"):
+    from avior_mediamanagement.library import scan_library
+
+    path = root / f"{name}.mkv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"video")
+    index = scan_library([root])
+    return index, index.by_path[path.as_posix()]
 
 
 def test_metadata_extraction_reuses_sidecar_year_genre_and_log_parsers(tmp_path) -> None:
@@ -698,6 +727,180 @@ def test_worker_commits_batches_without_blocking_and_resumes_after_shutdown(tmp_
 
     asyncio.run(finish_resume())
     assert resumed_calls == ["Third"]
+
+
+def test_new_text_and_log_sidecars_refresh_existing_recording(tmp_path) -> None:
+    from avior_mediamanagement.library import scan_library
+
+    root = tmp_path / "tv"
+    library, _ = scanned_video(root)
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    calls: list[str] = []
+
+    def extract(item):
+        calls.append(item.path.stem)
+        return read_movie_metadata(
+            item,
+            resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+            audio_window_seconds=25,
+        )
+
+    process_library(LibraryMetadataWorker(store, extractor=extract), library)
+    first = store.get((root / "Film.mkv").as_posix(), (root / "Film.mkv").stat().st_mtime)
+    assert first is not None and first["log_status"] == "missing" and len(calls) == 1
+
+    (root / "Film.txt").write_text(
+        "[0]\nTitle=Hauptfilm\nInfo=Doku\n"
+        "Description=Deutschland 2020|Ein Film über etwas.",
+        encoding="utf-8",
+    )
+    (root / "Film.log").write_text(
+        "PID 1: H.264 Video, 1920x1080\nPID 2: AC3 Audio 5.1\n",
+        encoding="utf-8",
+    )
+    changed = scan_library([root])
+    process_library(LibraryMetadataWorker(store, extractor=extract), changed)
+
+    saved = store.get((root / "Film.mkv").as_posix(), (root / "Film.mkv").stat().st_mtime)
+    assert len(calls) == 2
+    assert saved is not None
+    assert saved["year"] == 2020
+    assert saved["info_line"] == "Doku"
+    assert saved["series_name"] == "Hauptfilm"
+    assert saved["resolution"] == "1920x1080"
+    assert saved["log_status"] != "missing"
+
+
+def test_plot_and_artwork_changes_update_sidecar_signature_without_reparsing(tmp_path) -> None:
+    from avior_mediamanagement.library import scan_library
+
+    root = tmp_path / "tv"
+    library, entry = scanned_video(root)
+    (root / "Film.log").write_text(
+        "Device: DVB\nEventID: 42\nTimer Name: Film\n"
+        "Timer Start: 20.11.2026 19:38:00\nTimer Duration: 00:45:00\n"
+        "PID 1: H.264 Video, 1920x1080\nPID 2: AC3 Audio 5.1\n"
+        "20:00:00 / 00:45:00\nErrors: 0\n",
+        encoding="utf-8",
+    )
+    library = scan_library([root])
+    entry = library.by_path[entry.path.as_posix()]
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    calls: list[str] = []
+
+    def extract(item):
+        calls.append(item.path.stem)
+        return read_movie_metadata(
+            item,
+            resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+            audio_window_seconds=25,
+        )
+
+    process_library(LibraryMetadataWorker(store, extractor=extract), library)
+    assert calls == ["Film"]
+    first = store.get(entry.path.as_posix(), entry.modified)
+    assert first is not None
+
+    (root / "Film.plot.txt").write_text("NFO aus Scraper", encoding="utf-8")
+    (root / "Film-poster.jpg").write_bytes(b"poster")
+    (root / "Film-fanart.jpg").write_bytes(b"fanart")
+    changed = scan_library([root])
+    process_library(LibraryMetadataWorker(store, extractor=extract), changed)
+
+    saved = store.get(entry.path.as_posix(), entry.modified)
+    assert calls == ["Film"]
+    assert saved is not None
+    assert saved["sidecar_signature"] != first["sidecar_signature"]
+    assert saved["sidecar_scanned"] == 1
+    assert saved["nfo_status"] == first["nfo_status"]
+
+
+@pytest.mark.parametrize("new_sidecar", [False, True])
+def test_legacy_sidecar_cache_baselines_existing_but_reads_added_text(tmp_path, new_sidecar):
+    from avior_mediamanagement.library import scan_library
+
+    root = tmp_path / "tv"
+    path = root / "Film.mkv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"video")
+    (root / "Film.log").write_text(
+        "Device: DVB\nEventID: 42\nTimer Name: Film\n"
+        "Timer Start: 20.11.2026 19:38:00\nTimer Duration: 00:45:00\n"
+        "PID 1: H.264 Video, 1920x1080\nPID 2: AC3 Audio 5.1\n"
+        "20:00:00 / 00:45:00\nErrors: 0\n",
+        encoding="utf-8",
+    )
+    if not new_sidecar:
+        (root / "Film.txt").write_text("Title=Alt\nInfo=Doku\n", encoding="utf-8")
+    library = scan_library([root])
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    calls: list[str] = []
+
+    def extract(item):
+        calls.append(item.path.stem)
+        return read_movie_metadata(
+            item,
+            resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+            audio_window_seconds=25,
+        )
+
+    process_library(LibraryMetadataWorker(store, extractor=extract), library)
+    old = store.get(path.as_posix(), path.stat().st_mtime)
+    assert old is not None
+    # Mark the row as an old cache: the new tracking columns are absent.
+    old.pop("txt_mtime", None)
+    old.pop("log_mtime", None)
+    old.pop("sidecar_signature", None)
+    old["sidecar_scanned"] = 0
+    store.upsert_batch([old])
+    calls.clear()
+    if new_sidecar:
+        (root / "Film.txt").write_text("Title=Neu\nInfo=Bericht\n", encoding="utf-8")
+    changed = scan_library([root])
+    process_library(LibraryMetadataWorker(store, extractor=extract), changed)
+
+    saved = store.get(path.as_posix(), path.stat().st_mtime)
+    assert saved is not None
+    assert saved["sidecar_scanned"] == 1
+    if new_sidecar:
+        assert calls == ["Film"]
+        assert saved["info_line"] == "Bericht"
+    else:
+        assert calls == []
+        assert saved["info_line"] == "Doku"
+
+
+def test_removing_a_sidecar_reprocesses_metadata(tmp_path) -> None:
+    from avior_mediamanagement.library import scan_library
+
+    root = tmp_path / "tv"
+    path = root / "Film.mkv"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"video")
+    (root / "Film.txt").write_text("Title=Alt\nInfo=Doku\n", encoding="utf-8")
+    library = scan_library([root])
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    calls: int = 0
+
+    def extract(item):
+        nonlocal calls
+        calls += 1
+        return read_movie_metadata(
+            item,
+            resolution_pattern=r"\b(\d{3,4}x\d{3,4})\b",
+            audio_window_seconds=25,
+        )
+
+    process_library(LibraryMetadataWorker(store, extractor=extract), library)
+    assert calls == 1
+    (root / "Film.txt").unlink()
+    changed = scan_library([root])
+    process_library(LibraryMetadataWorker(store, extractor=extract), changed)
+
+    saved = store.get(path.as_posix(), path.stat().st_mtime)
+    assert calls == 2
+    assert saved is not None
+    assert saved["info_line"] is None
 
 
 def test_worker_resumes_matching_mtimes_and_reprocesses_changed_video(tmp_path) -> None:
