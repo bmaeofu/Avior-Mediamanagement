@@ -83,19 +83,27 @@ Automatisch geschrieben wird nur, wenn sämtliche Bedingungen erfüllt sind:
 
 1. Aus `.txt`, dem klassischen EPG-Block in `.log` und dem Dateinamen lassen
    sich gemäß den bestehenden Regeln ein Serienname und ein Episodentitel
-   ableiten. Ohne belastbaren Episodentitel wird übersprungen.
-2. Die vollständige Anbietersuche findet genau eine Serienidentität, deren
-   normalisierter Titel oder Originaltitel exakt dem normalisierten Serientitel
-   entspricht. Alle Ergebnisseiten aller verwendeten Suchanfragen werden
-   geprüft; bei unvollständiger Suche wird nicht geschrieben. Identitäten
-   verschiedener Anbieter gelten nur bei nachgewiesener gemeinsamer
-   Anbieterkennung als dieselbe Serie. Die verpflichtenden Suchbegriffe,
-   Seiten und Vollständigkeitsprüfungen stehen in der Dedup-Spec.
-3. Über alle Staffeln und alle für den Lauf konfigurierten Anbieter (TMDb,
-   OMDb) existiert genau eine passende `(Staffel, Episode)`-Identität. Es gilt
-   eine exakte, normalisierte Titelübereinstimmung; Teilstring- oder
-   unscharfe Treffer reichen für die Automatik nicht aus.
-4. Mehrere Episoden mit gleichem normalisiertem Titel oder widersprüchliche
+   ableiten. Soweit vorhanden, wird die Staffel/Folge aus einem eindeutigen
+   Marker im Dateinamen oder in `.txt`/`.log` gelesen; fehlt er, darf der
+   vorhandene Episodenguide der Serie (`EpisodeGuide`) über Episodentitel und
+   `Episode=`-Nummer genau eine Staffel/Folge liefern. Ohne belastbaren
+   Episodentitel oder eindeutige Staffel wird übersprungen (`no_title` bzw.
+   `season_unknown`). Eine vollständige Suche über alle Staffeln findet nicht
+   statt.
+2. Die vollständige Seriensuche bei allen für den Lauf konfigurierten
+   Anbietern findet genau eine Serienidentität, deren normalisierter Titel
+   oder Originaltitel exakt dem normalisierten Serientitel entspricht. Alle
+   Ergebnisseiten aller verwendeten Suchanfragen werden geprüft; bei
+   unvollständiger Suche wird nicht geschrieben. Identitäten verschiedener
+   Anbieter gelten nur bei nachgewiesener gemeinsamer Anbieterkennung als
+   dieselbe Serie. Die verpflichtenden Suchbegriffe, Seiten und
+   Vollständigkeitsprüfungen stehen in der Dedup-Spec.
+3. Die bestimmte Staffel wird bei allen für den Lauf konfigurierten Anbietern
+   (TMDb, OMDb) vollständig abgerufen. Innerhalb dieser Staffel existiert
+   genau eine passende Episode mit exakter, normalisierter
+   Titelübereinstimmung; Teilstring- oder unscharfe Treffer reichen für die
+   Automatik nicht aus.
+4. Mehrere passende Episoden in der Staffel oder widersprüchliche
    Staffel-/Folgenangaben zwischen Anbietern führen zum Überspringen.
 5. Die vollständige Anbieterauflösung über denselben Weg wie beim manuellen
    Zuordnen (`fetch_choice`) bestätigt die Identität, den Episodentitel und die
@@ -164,7 +172,10 @@ Episode seriell aus.
 Das Zeitbudget wird in der Konfiguration über
 `series.episode_prefill_timeout_seconds` (Feld „Zeitlimit pro Episode
 (Sekunden)“) bearbeitet. Der Wert gilt nur für neue Läufe; laufende Aufträge
-behalten das beim Start übernommene Budget.
+behalten das beim Start übernommene Budget. Management übergibt die aus
+Dateiname, Sidecar oder vorhandenem Episodenguide bestimmten
+Staffel-/Folgen-Hinweise im Dedup-Auftrag; fehlt ein Hinweis, wird die
+Episode übersprungen und nicht über alle Staffeln gesucht.
 
 Neue Admin-Endpunkte in Mediamanagement:
 
@@ -227,10 +238,11 @@ der neue Button fehlende Staffel-/Folgen-Identitäten in NFOs ergänzt.
 ## Tests und Dokumentation
 
 - Avior-Dedup: deterministische Auswahl bei genau einer Serie und genau einer
-  Episode, exakte Titelübereinstimmung, Überspringen bei mehreren Serien,
-  mehreren Episoden, Teilstringtreffern, widersprüchlichen Anbietern,
-  fehlendem Titel oder fehlgeschlagener Auflösung; keine KI-Aufrufe;
-  Identitätsprüfung und atomarer Fehlerpfad des Manual-Workers.
+  Episode innerhalb der bestimmten Staffel, exakte Titelübereinstimmung,
+  Überspringen bei mehreren Serien, mehreren Episoden, Teilstringtreffern,
+  widersprüchlichen Anbietern, fehlendem Titel, fehlendem Staffelhinweis oder
+  fehlgeschlagener Auflösung; keine Anfragen an andere Staffeln; keine
+  KI-Aufrufe; Identitätsprüfung und atomarer Fehlerpfad des Manual-Workers.
 - Mediamanagement: Mindestzahl wie beim Serien-Bewertungs-Prefill, strenger
   Wurzelfilter einschließlich unbekannter Wurzeln;
   Zielauswahl für fehlende, ungültige und unvollständige NFO-Identitäten;

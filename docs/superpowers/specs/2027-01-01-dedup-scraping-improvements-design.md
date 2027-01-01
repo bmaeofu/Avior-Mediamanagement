@@ -68,13 +68,16 @@ ein strukturiertes Ergebnis:
 
 Regeln:
 
-- Alle verfügbaren Staffeln und Anbieter (TMDb und OMDb) werden geprüft.
-  Maßgeblich sind die zu Laufbeginn mit Schlüssel konfigurierten Anbieter;
-  mindestens einer ist erforderlich. Nicht konfigurierte Anbieter werden als
-  nicht geprüft ausgewiesen. Für jeden konfigurierten Anbieter müssen alle
-  erforderlichen Suchseiten und Staffeln vollständig vorliegen, andernfalls
-  ist das Ergebnis `unavailable` und es wird nicht geschrieben.
-  Anbieterantworten werden innerhalb des Resolver-Aufrufs wiederverwendet.
+- Geprüft wird die durch einen eindeutigen Staffelhinweis bestimmte Staffel
+  bei allen zu Laufbeginn mit Schlüssel konfigurierten Anbietern (TMDb und
+  OMDb); mindestens einer ist erforderlich, nicht konfigurierte Anbieter
+  werden als nicht geprüft ausgewiesen. Ein Durchsuchen aller Staffeln findet
+  nicht statt. Ohne eindeutigen Staffelhinweis liefert der Resolver `none`
+  mit `season_unknown` und die Automatik überspringt die Episode. Für jeden
+  konfigurierten Anbieter müssen alle erforderlichen Suchseiten und die
+  bestimmte Staffel vollständig vorliegen, andernfalls ist das Ergebnis
+  `unavailable` und es wird nicht geschrieben. Anbieterantworten werden
+  innerhalb des Resolver-Aufrufs wiederverwendet.
 - Eine Suchgrenze, abgeschnittene, ungültige oder nicht erreichbare Seiten
   gelten nicht als vollständige Suche. Treffer verschiedener Anbieter werden
   nur bei nachgewiesener übereinstimmender Serienidentität zusammengeführt;
@@ -92,11 +95,11 @@ Regeln:
   vollständig; fehlende oder widersprüchliche Seiten- und Trefferzahlen,
   nicht abrufbare Seiten oder ein vom Anbieter gesetztes Limit vor dem Ende
   der Trefferliste sind es nicht. Für die einzige in Betracht kommende Serie
-  werden die von den konfigurierten Anbietern ausgewiesenen Staffeln samt
-  aller dort ausgewiesenen Episoden vollständig abgerufen; fehlen dafür
-  erforderliche Identitäten oder sind Staffellisten oder Antworten
-  unvollständig, lautet das Ergebnis `unavailable`. Eine nicht vorhandene,
-  ausdrücklich als solche bestätigte Staffel ist kein Netzwerkfehler.
+  wird ausschließlich die bestimmte Staffel mit allen dort ausgewiesenen
+  Episoden vollständig abgerufen; fehlen dafür erforderliche Identitäten oder
+  ist die Staffelliste oder Antwort unvollständig, lautet das Ergebnis
+  `unavailable`. Eine nicht vorhandene, ausdrücklich als solche bestätigte
+  Staffel ist kein Netzwerkfehler.
 - Die Bewertung liefert exakte und – nur für Anzeigezwecke –
   Teilstring-Treffer getrennt (`exact: true/false`).
 - Für die Automatik zählen ausschließlich exakte Treffer. Es muss genau eine
@@ -304,7 +307,7 @@ Die neue Automatik-Aktion liefert pro Aufnahme einen Status:
 
 - `applied` — NFO erfolgreich geschrieben,
 - `skipped` — bewusst nicht geschrieben, zum Beispiel `identity_present`,
-  `no_title`, `no_series`, `ambiguous_series`, `no_episode`,
+  `no_title`, `season_unknown`, `no_series`, `ambiguous_series`, `no_episode`,
   `ambiguous_episode`, `provider_conflict` oder `nfo_not_preservable`,
 - `failed` — technischer Fehler, zum Beispiel `provider_unavailable`,
   `search_timeout`, `recording_changed` oder `write_failed`.
@@ -332,8 +335,13 @@ Selection-Zugang und ist unabhängig von den bisherigen numerischen Job-IDs:
 
 - `POST /api/selection/episode-prefill/jobs` mit
   `{"client_job_id":"<uuid>", "series_name":"<Serienname>",
-  "timeout_seconds":<int>, "paths":["<absoluter Videopfad>"]}` nimmt eine
-  geordnete, nichtleere Pfadliste einer Serie an. `client_job_id` ist eine von
+  "timeout_seconds":<int>, "paths":["<absoluter Videopfad>"],
+  "hints":{"<absoluter Videopfad>":{"season":<int|null>,"episode":<int|null>}}}`
+  nimmt eine geordnete, nichtleere Pfadliste einer Serie an. Die optionalen
+  `hints` enthalten die von Mediamanagement aus Dateiname, Sidecar oder
+  vorhandenem Episodenguide bestimmten Staffel-/Folgen-Hinweise; fehlt oder
+  widerspricht ein Hinweis, wird die Episode nicht über alle Staffeln
+  gesucht, sondern übersprungen. `client_job_id` ist eine von
   Mediamanagement vor dem Absenden dauerhaft gespeicherte UUID;
   `timeout_seconds` ist eine ganze Zahl von 15 bis 600 und stammt aus
   `series.episode_prefill_timeout_seconds`. Dedup validiert Pfade und Anfrage,
@@ -412,6 +420,9 @@ Zusätzlich:
   Anbieterauflösung und Sperrwartezeit sowie unmittelbar vor und nach Beginn
   des Commits; ungültige oder fehlende Zeitwerte werden abgelehnt, bei
   Timeout vor dem Commit bleiben NFO und Marker unverändert.
+- Tests für Staffelhinweise: nur die bestimmte Staffel wird abgefragt, keine
+  Anfragen an andere Staffeln; fehlender oder misslungener Hinweis führt zu
+  `season_unknown` ohne Schreibvorgang.
 - Der Zwei-Container-Sperrtest auf dem tatsächlich verwendeten Mount ist eine
   Deployment-Voraussetzung; zusätzlich testen automatisierte Tests den
   Lockvertrag, Fehlerfälle, idempotente Auftragsannahme und Wiederanbindung.
@@ -421,6 +432,7 @@ Zusätzlich:
 ## Nicht-Ziele
 
 - Keine automatische Korrektur bereits gültiger, aber fachlich falscher NFOs.
+- Kein vollständiger Durchlauf aller Staffeln zur Episodensuche.
 - Keine LLM-/Plot-Freigabe für automatische Schreibentscheidungen.
 - Keine Änderung an der bestehenden manuellen Bewertungs- und Rankinglogik
   außer der gemeinsamen Vorschlagsauflösung.
