@@ -118,6 +118,11 @@ Die Steuerung liegt in Avior Mediamanagement wie bei den bestehenden
 Vorbefüll-Jobs. Avior-Dedup führt Suche, Validierung und Schreiben pro
 Episode seriell aus.
 
+Das Zeitbudget wird in der Konfiguration über
+`series.episode_prefill_timeout_seconds` (Feld „Zeitlimit pro Episode
+(Sekunden)“) bearbeitet. Der Wert gilt nur für neue Läufe; laufende Aufträge
+behalten das beim Start übernommene Budget.
+
 Neue Admin-Endpunkte in Mediamanagement:
 
 - `POST /api/library/series/episodes/prefill`: startet den Job. Ein zweiter
@@ -178,7 +183,8 @@ der neue Button fehlende Staffel-/Folgen-Identitäten in NFOs ergänzt.
   Idempotenz, Abbruch, Warten bei belegtem Scraper, Fehlerisolation,
   Admin-Schutz und inkrementelle Metadatenaktualisierung.
 - Frontend: Button nur für Admins, Fortschrittsanzeige, Abbruch,
-  Übersetzungen und Neuladen nach Abschluss.
+  Übersetzungen und Neuladen nach Abschluss; Konfigurationsfeld „Zeitlimit pro
+  Episode (Sekunden)“ mit Prüfung des zulässigen Bereichs.
 - README in beiden Repositorys: Zielauswahl, Sicherheitsgrenzen, Bedienung und
   Hinweis, dass gültige, aber falsch zugeordnete NFOs weiterhin manuell
   korrigiert werden müssen.
