@@ -49,6 +49,7 @@ _FIELDS = (
     "video_runtime_scanned",
     "nfo_score",
     "nfo_status",
+    "nfo_mtime",
     "year_diff",
     "plot_sim_score",
     "nfo_score_type",
@@ -129,6 +130,7 @@ class LibraryMetadataIndex:
                     video_runtime_scanned INTEGER DEFAULT 0,
                     nfo_score REAL,
                     nfo_status TEXT,
+                    nfo_mtime REAL,
                     year_diff INTEGER,
                     plot_sim_score REAL,
                     nfo_score_type TEXT,
@@ -170,6 +172,7 @@ class LibraryMetadataIndex:
                 ("video_runtime_scanned", "INTEGER DEFAULT 0"),
                 ("nfo_score", "REAL"),
                 ("nfo_status", "TEXT"),
+                ("nfo_mtime", "REAL"),
                 ("year_diff", "INTEGER"),
                 ("plot_sim_score", "REAL"),
                 ("nfo_score_type", "TEXT"),
@@ -533,6 +536,7 @@ class LibraryMetadataIndex:
                 row.get("txt_runtime"),
                 row.get("nfo_score"),
                 row.get("nfo_status"),
+                row.get("nfo_mtime"),
                 row.get("year_diff"),
                 row.get("plot_sim_score"),
                 row.get("nfo_score_type"),
@@ -547,7 +551,7 @@ class LibraryMetadataIndex:
                 connection.executemany(
                     "UPDATE library_metadata SET nfo_year = ?, txt_year = ?,"
                     " nfo_runtime = ?, txt_runtime = ?, nfo_score = ?,"
-                    " nfo_status = ?, year_diff = ?, plot_sim_score = ?,"
+                    " nfo_status = ?, nfo_mtime = ?, year_diff = ?, plot_sim_score = ?,"
                     " nfo_score_type = ?, manual_work_key = ?, discrepancy_scanned = 1,"
                     " nfo_detail_scanned = 1"
                     " WHERE path = ? AND video_mtime = ?",
@@ -603,7 +607,7 @@ class LibraryMetadataIndex:
             with connection:
                 cursor = connection.executemany(
                     "UPDATE library_metadata SET nfo_year = NULL, nfo_runtime = NULL,"
-                    " nfo_score = NULL, nfo_status = NULL, year_diff = NULL,"
+                    " nfo_score = NULL, nfo_status = NULL, nfo_mtime = NULL, year_diff = NULL,"
                     " plot_sim_score = NULL, nfo_score_type = NULL,"
                     " nfo_recommendation = NULL, nfo_recommendation_key = NULL,"
                     " tmdb_id = NULL, manual_work_key = NULL, imdb_rating = NULL,"
@@ -623,6 +627,7 @@ class LibraryMetadataIndex:
                 row.get("nfo_runtime"),
                 row.get("nfo_score"),
                 row.get("nfo_status"),
+                row.get("nfo_mtime"),
                 row.get("year_diff"),
                 row.get("plot_sim_score"),
                 row.get("nfo_score_type"),
@@ -642,7 +647,7 @@ class LibraryMetadataIndex:
             with connection:
                 cursor = connection.executemany(
                     "UPDATE library_metadata SET nfo_year = ?, nfo_runtime = ?,"
-                    " nfo_score = ?, nfo_status = ?, year_diff = ?,"
+                    " nfo_score = ?, nfo_status = ?, nfo_mtime = ?, year_diff = ?,"
                     " plot_sim_score = ?, nfo_score_type = ?, manual_work_key = ?,"
                     " tmdb_id = ?, tmdb_scanned = 1,"
                     " imdb_rating = ?, imdb_votes = ?, tmdb_rating = ?,"

@@ -50,6 +50,41 @@ def test_scan_indexes_mp4_although_it_is_never_an_acceptable_copy(tmp_path: Path
     assert {entry.path for entry in index.movies} == {mkv, mp4}
 
 
+def test_scan_carries_the_nfo_modification_time_into_the_saved_index(tmp_path: Path) -> None:
+    from avior_mediamanagement.library import library_from_payload, library_payload
+
+    root = tmp_path / "media" / "tv"
+    video = make_recording(root, "Film")
+    nfo = video.with_suffix(".nfo")
+    nfo.write_text("<movie><nfostatus>Check nfo file</nfostatus></movie>", encoding="utf-8")
+
+    index = scan_library([root])
+    scanned = index.by_path[video.as_posix()]
+    assert scanned.nfo_modified == nfo.stat().st_mtime
+
+    restored = library_from_payload(library_payload(index))
+    assert restored is not None
+    assert restored.by_path[video.as_posix()].nfo_modified == scanned.nfo_modified
+
+
+def test_an_old_directory_cache_relists_and_reads_the_current_nfo_time(tmp_path: Path) -> None:
+    import os
+
+    root = tmp_path / "media" / "tv"
+    video = make_recording(root, "Film")
+    nfo = video.with_suffix(".nfo")
+    nfo.write_text("<movie/>", encoding="utf-8")
+    cache: dict[str, dict[str, object]] = {}
+    scan_library([root], directory_cache=cache)
+    cache[str(root)].pop("nfo_modified")
+
+    newer = nfo.stat().st_mtime + 100
+    os.utime(nfo, (newer, newer))
+    updated = scan_library([root], directory_cache=cache)
+
+    assert updated.by_path[video.as_posix()].nfo_modified == newer
+
+
 def test_scan_does_not_open_sidecars(tmp_path: Path) -> None:
     """The walk must stay a name-only pass; sidecars are not read at all."""
     root = tmp_path / "media" / "tv"

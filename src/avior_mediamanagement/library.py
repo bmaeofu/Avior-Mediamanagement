@@ -155,6 +155,8 @@ class MovieFile:
     # directory stat it already performs, so "what arrived this week" costs no
     # extra round trip over the share.
     modified: float | None = None
+    # Modification time of the .nfo beside this recording, None when absent.
+    nfo_modified: float | None = None
     # Search matches this name ahead of the file stem. Only a recording
     # still in the pool needs it: its file uses DVBViewer's scheme, while the
     # library name Avior-Go will write is built from the sidecar.
@@ -560,6 +562,14 @@ def sidecar_fields(recording: Path) -> tuple[int | None, str | None, int | None]
     return None, None, None
 
 
+def nfo_mtime(recording: Path) -> float | None:
+    """Modification time of the recording's NFO, or None when it is absent."""
+    try:
+        return recording.with_suffix(".nfo").stat().st_mtime
+    except OSError:
+        return None
+
+
 def nfo_details(recording: Path) -> NfoDetails:
     """Cached `.nfo` comparison values: year/runtime/score/status and checks."""
     nfo_path = recording.with_suffix(".nfo")
@@ -896,6 +906,8 @@ def index_entry(
     prefixes: Sequence[str] = (),
     banners: Sequence[str] = (),
     modified: float | None = None,
+    *,
+    nfo_modified: float | None = None,
 ) -> MovieFile:
     """Library entry from the file name alone.
 
@@ -930,6 +942,7 @@ def index_entry(
         audio_codecs=(),
         audio_channels=(),
         modified=modified,
+        nfo_modified=nfo_modified,
     )
 
 
@@ -1065,6 +1078,7 @@ def scan_library(
                 and cached.get("mtime") == modified
                 and isinstance(cached.get("sizes"), dict)
                 and isinstance(cached.get("modified"), dict)
+                and isinstance(cached.get("nfo_modified"), dict)
                 and isinstance(cached.get("listed_at"), (int, float))
                 and time.time() - float(cached["listed_at"]) < 1800
             ):
@@ -1072,6 +1086,7 @@ def scan_library(
                 subdirectories = list(cached.get("dirs") or ())
                 sizes = dict(cached.get("sizes") or {})
                 modified_times = dict(cached.get("modified") or {})
+                nfo_modified_times = dict(cached.get("nfo_modified") or {})
             else:
                 try:
                     with os.scandir(directory) as entries:
@@ -1083,6 +1098,7 @@ def scan_library(
                 subdirectories = []
                 sizes = {}
                 modified_times = {}
+                nfo_modified_times = {}
                 for entry in collected:
                     if entry.name.casefold().endswith(LIBRARY_SUFFIXES):
                         files.append(entry.name)
@@ -1096,10 +1112,19 @@ def scan_library(
                             record_walk_error(exc)
                         continue
                     try:
-                        if entry.is_dir(follow_symlinks=False):
-                            subdirectories.append(entry.name)
+                        is_directory = entry.is_dir(follow_symlinks=False)
                     except OSError as exc:
                         record_walk_error(exc)
+                        continue
+                    if is_directory:
+                        subdirectories.append(entry.name)
+                    elif entry.name.casefold().endswith(".nfo"):
+                        try:
+                            nfo_modified_times[entry.name.casefold()] = entry.stat(
+                                follow_symlinks=False
+                            ).st_mtime
+                        except OSError as exc:
+                            record_walk_error(exc)
                 if directory_cache is not None:
                     directory_cache[key] = {
                         "mtime": modified,
@@ -1107,6 +1132,7 @@ def scan_library(
                         "dirs": subdirectories,
                         "sizes": sizes,
                         "modified": modified_times,
+                        "nfo_modified": nfo_modified_times,
                         "listed_at": time.time(),
                     }
             root_bytes_total = sum(sizes.get(name, 0) for name in files)
@@ -1114,12 +1140,14 @@ def scan_library(
             root_bytes[str(root)] = root_size
             for name in files:
                 path = Path(directory) / name
+                nfo_name = path.with_suffix(".nfo").name.casefold()
                 try:
                     movies_by_path[str(path)] = index_entry(
                         path,
                         series_prefixes,
                         series_banners,
                         modified_times.get(name),
+                        nfo_modified=nfo_modified_times.get(nfo_name),
                     )
                 except Exception as exc:  # noqa: BLE001 - one bad file must not abort the scan
                     errors.append(f"could not index {path}: {type(exc).__name__}: {exc}")
@@ -1174,6 +1202,7 @@ def library_payload(index: LibraryIndex) -> dict[str, object]:
                 "info_line": movie.info_line,
                 "txt_duration_minutes": movie.txt_duration_minutes,
                 "modified": movie.modified,
+                "nfo_modified": movie.nfo_modified,
                 "metadata": (
                     None
                     if movie.metadata is None
@@ -1238,6 +1267,7 @@ def library_from_payload(payload: object) -> LibraryIndex | None:
                 info_line=entry.get("info_line"),
                 txt_duration_minutes=entry.get("txt_duration_minutes"),
                 modified=entry.get("modified"),
+                nfo_modified=entry.get("nfo_modified"),
             )
         )
     scanned_at = payload.get("scanned_at")

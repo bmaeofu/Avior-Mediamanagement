@@ -320,6 +320,78 @@ def test_worker_stores_nfo_and_txt_years_runtimes_and_score_separately(tmp_path)
     assert row["nfo_score_type"] == "plot"
 
 
+def test_changed_nfo_refreshes_discrepancy_without_reindexing_the_video(tmp_path) -> None:
+    recording = movie(tmp_path / "Film.mkv")
+    nfo = recording.path.with_suffix(".nfo")
+    nfo.write_text(
+        "<movie><year>1903</year><runtime>12</runtime><nfo_score>12.5</nfo_score>"
+        "<nfostatus>Check nfo file (year_difference=3)</nfostatus>"
+        "<year_diff>3</year_diff><plot_sim_score>0.85</plot_sim_score>"
+        "<nfo_score_type>plot</nfo_score_type></movie>",
+        encoding="utf-8",
+    )
+    changed = index_entry(
+        recording.path,
+        modified=recording.modified,
+        nfo_modified=nfo.stat().st_mtime,
+    )
+    library = build_index((changed,))
+    store = LibraryMetadataIndex(tmp_path / "metadata.sqlite")
+    store.upsert_batch(
+        [
+            {
+                "path": recording.path.as_posix(),
+                "video_mtime": recording.modified,
+                "series_name": "Film",
+                "series_name_source": "title",
+                "nfo_scanned": 1,
+                "tmdb_scanned": 1,
+                "txt_scanned": 1,
+                "probe_scanned": 1,
+                "year_checked": 1,
+                "discrepancy_scanned": 1,
+                "nfo_detail_scanned": 1,
+                "video_runtime_scanned": 1,
+                "log_status": "current",
+                "nfo_status": "nfo file ok",
+                "nfo_mtime": 1.0,
+            }
+        ]
+    )
+    extracted: list[str] = []
+
+    def extract(item):
+        extracted.append(item.path.stem)
+        return {}
+
+    worker = LibraryMetadataWorker(store, extractor=extract)
+    worker.set_library(library)
+
+    async def run() -> None:
+        worker.start()
+        try:
+            for _ in range(500):
+                if worker.complete:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError(f"metadata indexing stalled at {worker.progress}")
+        finally:
+            await worker.stop()
+
+    asyncio.run(run())
+
+    assert extracted == []
+    saved = store.get(recording.path.as_posix(), recording.modified)
+    assert saved is not None
+    assert saved["nfo_status"] == "Check nfo file (year_difference=3)"
+    assert saved["nfo_mtime"] == nfo.stat().st_mtime
+    assert saved["nfo_year"] == 1903
+    assert saved["plot_sim_score"] == 0.85
+    assert saved["nfo_score_type"] == "plot"
+    assert saved["discrepancy_scanned"] == 1
+    assert store.scrape_discrepancies()["total"] == 1
+
+
 def test_worker_backfills_discrepancy_values_for_current_rows(tmp_path) -> None:
     recording = movie(tmp_path / "Film (1999).mkv")
     recording.path.with_suffix(".txt").write_text(

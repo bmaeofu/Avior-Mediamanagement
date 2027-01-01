@@ -115,6 +115,7 @@ def read_movie_metadata(
         "video_runtime_scanned": 1,
         "nfo_score": nfo.score,
         "nfo_status": nfo.status,
+        "nfo_mtime": movie.nfo_modified,
         "year_diff": nfo.year_diff,
         "plot_sim_score": nfo.plot_sim_score,
         "nfo_score_type": nfo.score_type,
@@ -437,6 +438,7 @@ class LibraryMetadataWorker:
                     "txt_runtime": txt_duration,
                     "nfo_score": nfo.score,
                     "nfo_status": nfo.status,
+                    "nfo_mtime": movie.nfo_modified,
                     "year_diff": nfo.year_diff,
                     "plot_sim_score": nfo.plot_sim_score,
                     "nfo_score_type": nfo.score_type,
@@ -445,6 +447,49 @@ class LibraryMetadataWorker:
             )
         if rows:
             self.index.update_discrepancy_batch(rows)
+        return rows
+
+    def _read_nfo_batch(self, movies: Sequence[MovieFile]) -> list[dict[str, object]]:
+        """Refresh all NFO-derived fields after an NFO modification time changed."""
+        rows: list[dict[str, object]] = []
+        for movie in movies:
+            expected_mtime = movie.modified
+            if expected_mtime is None:
+                continue
+            try:
+                if movie.path.stat().st_mtime != expected_mtime:
+                    continue
+            except OSError:
+                continue
+            details = nfo_details(movie.path)
+            txt_year, _info, _duration = sidecar_fields(movie.path)
+            rows.append(
+                {
+                    "path": movie.path.as_posix(),
+                    "video_mtime": expected_mtime,
+                    "nfo_mtime": movie.nfo_modified,
+                    "nfo_year": details.year,
+                    "nfo_runtime": details.runtime,
+                    "nfo_score": details.score,
+                    "nfo_status": details.status,
+                    "year_diff": details.year_diff,
+                    "plot_sim_score": details.plot_sim_score,
+                    "nfo_score_type": details.score_type,
+                    "manual_work_key": details.manual_work_key,
+                    "tmdb_id": nfo_tmdb_id(movie.path),
+                    "tmdb_scanned": 1,
+                    "year": details.year or txt_year or movie.year,
+                    "nfo_recommendation": None,
+                    "nfo_recommendation_key": None,
+                    "nfo_scanned": 1,
+                    "nfo_detail_scanned": 1,
+                    "discrepancy_scanned": 1,
+                    "year_checked": 1,
+                    **nfo_ratings(movie.path),
+                }
+            )
+        if rows:
+            self.index.update_nfo_fields(rows)
         return rows
 
     def _read_video_runtime_batch(
@@ -535,6 +580,9 @@ class LibraryMetadataWorker:
                 revision = self._revision
                 movies = library.movies
                 paths = [movie.path.as_posix() for movie in movies]
+                nfo_modified = {
+                    movie.path.as_posix(): movie.nfo_modified for movie in movies
+                }
                 pairs = [
                     (movie.path.as_posix(), movie.modified)
                     for movie in movies
@@ -545,6 +593,11 @@ class LibraryMetadataWorker:
                     return
                 if revision != self._revision:
                     continue
+                nfo_changed = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("nfo_mtime") != nfo_modified.get(path)
+                }
                 missing_series = {
                     path
                     for path, row in saved.items()
@@ -558,6 +611,7 @@ class LibraryMetadataWorker:
                     for path, row in saved.items()
                     if row.get("series_name_source") is not None
                     and not row.get("nfo_scanned")
+                    and path not in nfo_changed
                 }
                 # The TMDB id column arrived after the first cache: rows that
                 # are otherwise current need only that one `.nfo` read, once.
@@ -566,6 +620,7 @@ class LibraryMetadataWorker:
                     for path, row in saved.items()
                     if row.get("series_name_source") is not None
                     and not row.get("tmdb_scanned")
+                    and path not in nfo_changed
                 }
                 txt_only = {
                     path
@@ -581,6 +636,7 @@ class LibraryMetadataWorker:
                     for path, row in saved.items()
                     if row.get("series_name_source") is not None
                     and not row.get("discrepancy_scanned")
+                    and path not in nfo_changed
                 }
                 nfo_detail_only = {
                     path
@@ -588,6 +644,13 @@ class LibraryMetadataWorker:
                     if row.get("series_name_source") is not None
                     and row.get("discrepancy_scanned")
                     and not row.get("nfo_detail_scanned")
+                    and path not in nfo_changed
+                }
+                nfo_only = {
+                    path
+                    for path, row in saved.items()
+                    if row.get("series_name_source") is not None
+                    and path in nfo_changed
                 }
                 video_runtime_only = {
                     path
@@ -625,6 +688,7 @@ class LibraryMetadataWorker:
                     | txt_only
                     | discrepancy_only
                     | nfo_detail_only
+                    | nfo_only
                     | video_runtime_only
                     | (probe_missing if self._enrichment_requested else set())
                     | (title_year_suspect if self._enrichment_requested else set())
@@ -676,6 +740,13 @@ class LibraryMetadataWorker:
                     and movie.path.as_posix() in txt_only
                     and movie.path.as_posix() not in pending_paths
                 ]
+                nfo_pending = [
+                    movie
+                    for movie in movies
+                    if movie.modified is not None
+                    and movie.path.as_posix() in nfo_only
+                    and movie.path.as_posix() not in pending_paths
+                ]
                 discrepancy_pending = [
                     movie
                     for movie in movies
@@ -702,10 +773,10 @@ class LibraryMetadataWorker:
                 )
                 self._warm_total = len(warm_pending)
                 self._warm_processed = 0
-                if not pending and not ratings_pending and not tmdb_pending and not txt_pending and not discrepancy_pending and not nfo_detail_pending and not video_runtime_pending and not warm_pending:
+                if not pending and not nfo_pending and not ratings_pending and not tmdb_pending and not txt_pending and not discrepancy_pending and not nfo_detail_pending and not video_runtime_pending and not warm_pending:
                     break
                 progressed = False
-                self._running = bool(pending or ratings_pending or tmdb_pending or txt_pending or discrepancy_pending or nfo_detail_pending or video_runtime_pending or warm_pending)
+                self._running = bool(pending or nfo_pending or ratings_pending or tmdb_pending or txt_pending or discrepancy_pending or nfo_detail_pending or video_runtime_pending or warm_pending)
                 try:
                     for start in range(0, len(pending), self.batch_size):
                         if self._stopping or revision != self._revision:
@@ -717,6 +788,22 @@ class LibraryMetadataWorker:
                         if rows:
                             await asyncio.to_thread(self._merge_rows, rows)
                             self._processed += len(rows)
+                            progressed = True
+                    for start in range(0, len(nfo_pending), self.batch_size):
+                        if self._stopping or revision != self._revision:
+                            break
+                        batch = nfo_pending[start : start + self.batch_size]
+                        rows = await asyncio.to_thread(self._read_nfo_batch, batch)
+                        if revision != self._revision:
+                            break
+                        if rows:
+                            await asyncio.to_thread(self._merge_rows, rows)
+                            self._processed += sum(
+                                1
+                                for row in rows
+                                if row["path"] not in txt_only
+                                and row["path"] not in video_runtime_only
+                            )
                             progressed = True
                     for start in range(0, len(ratings_pending), self.batch_size):
                         if self._stopping or revision != self._revision:
@@ -773,6 +860,7 @@ class LibraryMetadataWorker:
                                 if row["path"] not in ratings_only
                                 and row["path"] not in tmdb_only
                                 and row["path"] not in txt_only
+                                and row["path"] not in nfo_only
                             )
                             progressed = True
                     for start in range(0, len(nfo_detail_pending), self.batch_size):

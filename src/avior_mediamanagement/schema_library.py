@@ -41,6 +41,7 @@ TABLES: dict[str, tuple[str, dict[str, str]]] = {
             "video_runtime_scanned": "INTEGER Video runtime check processed.",
             "nfo_score": "REAL Scraper match points, not audience rating; higher indicates stronger match.",
             "nfo_status": "TEXT NFO validation message; 'Check nfo file' prefix flags a discrepancy.",
+            "nfo_mtime": "REAL NFO modification time in Unix seconds; validates NFO-derived fields.",
             "year_diff": "INTEGER Scraper's release-year difference in years, read from NFO.",
             "plot_sim_score": "REAL Scraper's plot similarity score from NFO, not a rating.",
             "nfo_score_type": "TEXT Scraper's label for the match scoring method.",
