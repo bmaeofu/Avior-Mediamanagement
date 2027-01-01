@@ -5247,7 +5247,15 @@ def _delete_nfo_files(service, paths: Sequence[str], root: Path) -> dict[str, ob
             errors.append({"path": value, "error": str(exc)})
     if cleared:
         service.library_metadata.clear_nfo_fields(cleared)
-        service.library_metadata_worker.invalidate_paths(cleared)
+        worker = getattr(service, "library_metadata_worker", None)
+        if worker is not None:
+            with worker.lock:
+                for value in cleared:
+                    row = worker.rows.get(value)
+                    if row is not None:
+                        row["nfo_status"] = None
+                        row["nfo_mtime"] = None
+            worker.invalidate_paths(cleared)
     return {"deleted": deleted, "errors": errors}
 
 

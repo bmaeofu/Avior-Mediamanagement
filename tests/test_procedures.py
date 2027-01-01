@@ -885,8 +885,34 @@ def test_series_episodes_splits_library_plan_and_airings() -> None:
         "Erlösung in Amsterdam",
         "Freiheit in Amsterdam",
     ]
+    assert all(row["nfo_status"] == "missing" for row in result["library"])
     assert result["airing"][0]["title"] == "Kommissar Van der Valk - Neues Ufer"
     assert result["airing"][0]["plan"] == "skip"
+
+
+def test_series_episodes_reports_simplified_nfo_status() -> None:
+    missing = recording("Wilder - Ohne NFO")
+    check = replace(recording("Wilder - Prüfen"), nfo_modified=1.0)
+    ok = replace(recording("Wilder - Gut"), nfo_modified=1.0)
+    metadata = {
+        check.path.as_posix(): {
+            "nfo_status": "Check nfo file (year_difference=3)",
+            "nfo_mtime": 1.0,
+        },
+        ok.path.as_posix(): {"nfo_status": "nfo file ok", "nfo_mtime": 1.0},
+    }
+    result = series_episodes(
+        "Wilder",
+        decisions=[],
+        timer_rows=[],
+        library=[missing, check, ok],
+        patterns=(),
+        indexed_metadata=metadata,
+        read_sidecars=False,
+        today=date(2026, 11, 1),
+    )
+    statuses = {row["episode"]: row["nfo_status"] for row in result["library"]}
+    assert statuses == {"Ohne NFO": "missing", "Prüfen": "check", "Gut": "ok"}
 
 
 def test_series_episodes_pages_releases_after_filtering_and_matching_the_full_guide() -> None:

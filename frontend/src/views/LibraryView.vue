@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import ContextAssistant from "../components/ContextAssistant.vue";
 import PlaybackTarget from "../components/PlaybackTarget.vue";
 import SearchHelp from "../components/SearchHelp.vue";
 import MultiFilterSelect, { multiFilterText } from "../components/ui/MultiFilterSelect.vue";
 import {
+  ConfirmDialog,
   DataTable,
   EmptyState,
   FilterBar,
@@ -22,6 +23,15 @@ import { activeRange, activeValue, setFilters } from "../composables/activeFilte
 import { actionColor, dateLocaleTag, resolutionScore } from "../composables/formatters";
 import { useAppState } from "../composables/useAppState";
 import { useEpisodePrefill } from "../composables/useEpisodePrefill";
+import { useManualScrape } from "../composables/useManualScrape";
+import ManualScrapeDialog from "../components/dialogs/ManualScrapeDialog.vue";
+import {
+  deleteScrapeNfos,
+  getScrapeRescrapeJob,
+  markScrapeNfosOk,
+  startScrapeRescrape,
+  type ScrapeRescrapeJob,
+} from "../api";
 import type { LibrarySortField, SeriesCatalogSortField } from "../composables/useLibraryState";
 import { useRowSelection } from "../composables/useRowSelection";
 import AiSearch from "../components/AiSearch.vue";
@@ -118,6 +128,189 @@ const selectedLibraryRow = librarySelection.selectedRow;
 const selectedPendingRow = pendingSelection.selectedRow;
 const selectedSeriesCatalogRow = seriesCatalogSelection.selectedRow;
 const selectedSeriesEpisodeRow = seriesEpisodeSelection.selectedRow;
+
+const seriesActionError = ref<string | null>(null);
+const seriesActionMessage = ref<string | null>(null);
+const seriesActionSubmitting = ref<"rescrape" | null>(null);
+const seriesRescrapeJob = ref<ScrapeRescrapeJob | null>(null);
+const seriesRescrapeRunning = computed(() => Boolean(seriesRescrapeJob.value?.running));
+const seriesMarkingOk = ref(false);
+const seriesDeleting = ref(false);
+const seriesDeletePath = ref<string | null>(null);
+const seriesDeleteConfirmOpen = ref(false);
+let seriesActionPoll: ReturnType<typeof setTimeout> | undefined;
+let seriesActionVersion = 0;
+let seriesActive = true;
+
+const seriesManual = useManualScrape(
+  () => {
+    clearTimeout(seriesActionPoll);
+    seriesActionVersion++;
+    void pollSeriesRescrape("manual");
+  },
+  async (path, warning) => {
+    seriesActionMessage.value = t("NFO saved for {path}.", { path });
+    seriesActionError.value = warning ? tServer(warning) : null;
+    await reloadSeriesAfterAction();
+  },
+);
+
+const seriesActionBusy = computed(
+  () =>
+    seriesActionSubmitting.value !== null ||
+    seriesRescrapeRunning.value ||
+    seriesMarkingOk.value ||
+    seriesDeleting.value ||
+    Boolean(seriesManual.path) ||
+    Boolean(seriesManual.pending),
+);
+
+function reloadSeriesAfterAction(): Promise<void> {
+  return library.seriesName.value?.trim() ? library.onLoadSeries(false) : Promise.resolve();
+}
+
+function reportSeriesRescrapeResult(job: ScrapeRescrapeJob): void {
+  if (job.error) {
+    seriesActionError.value = tServer(job.error);
+  } else if (job.failed) {
+    const first = job.results.find((result) => !result.ok && result.error);
+    const message = t("Avior-Dedup failed to process {count} recording(s).", {
+      count: job.failed,
+    });
+    seriesActionError.value =
+      first?.error ? `${message} ${first.path}: ${tServer(first.error)}` : message;
+  }
+  if (job.ok) {
+    seriesActionMessage.value = t("Rescraped {count} NFO file(s).", { count: job.ok });
+  }
+}
+
+async function pollSeriesRescrape(mode?: "rescrape" | "manual"): Promise<void> {
+  const version = seriesActionVersion;
+  try {
+    const job = await getScrapeRescrapeJob();
+    if (!seriesActive || version !== seriesActionVersion) return;
+    seriesRescrapeJob.value = job;
+    if (mode === "manual") {
+      if (!job.running || job.job_id !== seriesManual.pending?.id) {
+        await seriesManual.finish(job);
+        if (!seriesManual.path && seriesManual.error) seriesActionError.value = seriesManual.error;
+        if (seriesActive && version === seriesActionVersion && job.running) {
+          void pollSeriesRescrape("rescrape");
+        }
+        return;
+      }
+    } else if (!job.running) {
+      seriesActionSubmitting.value = null;
+      reportSeriesRescrapeResult(job);
+      await reloadSeriesAfterAction();
+      return;
+    }
+  } catch (err) {
+    if (!seriesActive || version !== seriesActionVersion) return;
+    if (mode === "manual") {
+      seriesManual.error = t("Connection lost. Checking the job status without submitting again.");
+    } else {
+      seriesActionError.value = tServer(err instanceof Error ? err.message : String(err));
+    }
+  }
+  if (seriesActive && version === seriesActionVersion) {
+    seriesActionPoll = window.setTimeout(() => void pollSeriesRescrape(mode), 1000);
+  }
+}
+
+async function startSeriesRescrape(): Promise<void> {
+  const path = selectedSeriesEpisodeRow.value?.path;
+  if (!path || seriesActionBusy.value) return;
+  seriesActionError.value = null;
+  seriesActionMessage.value = null;
+  seriesActionSubmitting.value = "rescrape";
+  clearTimeout(seriesActionPoll);
+  seriesActionVersion++;
+  try {
+    seriesRescrapeJob.value = await startScrapeRescrape([path]);
+    void pollSeriesRescrape("rescrape");
+  } catch (err) {
+    seriesActionError.value = tServer(err instanceof Error ? err.message : String(err));
+  } finally {
+    seriesActionSubmitting.value = null;
+  }
+}
+
+function openSeriesManual(): void {
+  const path = selectedSeriesEpisodeRow.value?.path;
+  if (!path || seriesActionBusy.value) return;
+  seriesActionError.value = null;
+  seriesActionMessage.value = null;
+  void seriesManual.open([path]);
+}
+
+async function markSeriesNfoOk(): Promise<void> {
+  const path = selectedSeriesEpisodeRow.value?.path;
+  if (!path || seriesActionBusy.value) return;
+  seriesActionError.value = null;
+  seriesActionMessage.value = null;
+  seriesMarkingOk.value = true;
+  try {
+    const result = await markScrapeNfosOk([path]);
+    if (result.errors.length) {
+      seriesActionError.value = result.errors
+        .map((item) => `${item.path}: ${item.error}`)
+        .join("; ");
+    } else {
+      seriesActionMessage.value = t("{count} NFO file(s) marked ok.", {
+        count: result.updated.length,
+      });
+    }
+    await reloadSeriesAfterAction();
+  } catch (err) {
+    seriesActionError.value = tServer(err instanceof Error ? err.message : String(err));
+  } finally {
+    seriesMarkingOk.value = false;
+  }
+}
+
+function askSeriesDelete(): void {
+  const path = selectedSeriesEpisodeRow.value?.path;
+  if (!path || seriesActionBusy.value) return;
+  seriesActionError.value = null;
+  seriesActionMessage.value = null;
+  seriesDeletePath.value = path;
+  seriesDeleteConfirmOpen.value = true;
+}
+
+async function confirmSeriesDelete(): Promise<void> {
+  const path = seriesDeletePath.value;
+  if (!path) return;
+  seriesDeleting.value = true;
+  seriesActionError.value = null;
+  seriesActionMessage.value = null;
+  try {
+    const result = await deleteScrapeNfos([path]);
+    seriesDeleteConfirmOpen.value = false;
+    seriesDeletePath.value = null;
+    if (result.errors.length) {
+      seriesActionError.value = result.errors
+        .map((item) => `${item.path}: ${item.error}`)
+        .join("; ");
+    } else {
+      seriesActionMessage.value = t("{count} .nfo file(s) deleted.", {
+        count: result.deleted.length,
+      });
+    }
+    await reloadSeriesAfterAction();
+  } catch (err) {
+    seriesActionError.value = tServer(err instanceof Error ? err.message : String(err));
+  } finally {
+    seriesDeleting.value = false;
+  }
+}
+
+onBeforeUnmount(() => {
+  seriesActive = false;
+  clearTimeout(seriesActionPoll);
+  seriesManual.close(true);
+});
 
 function reviewSeriesTitles(suggestions: SeriesRatingSuggestion[]): void {
   const row = selectedSeriesCatalogRow.value;
@@ -247,6 +440,21 @@ function markStatusTone(status: string | null | undefined): StatusTone {
       return "neutral";
     default:
       return "neutral";
+  }
+}
+
+function nfoStatusLabel(status: SeriesLibraryRow["nfo_status"]): string {
+  return status === "missing" ? t("missing") : (status ?? "");
+}
+
+function nfoStatusTone(status: SeriesLibraryRow["nfo_status"]): StatusTone {
+  switch (status) {
+    case "missing":
+      return "error";
+    case "check":
+      return "warning";
+    default:
+      return "success";
   }
 }
 
@@ -475,6 +683,12 @@ const seriesLibraryColumns = computed<DataTableColumn<SeriesLibraryRow>[]>(() =>
     key: "status",
     label: t("Status"),
     sortBy: (row) => (row.status ? marks.statusLabel(row.status) : null),
+  },
+  {
+    key: "nfo_status",
+    label: t("NFO status"),
+    nowrap: true,
+    sortBy: (row) => (row.nfo_status ? nfoStatusLabel(row.nfo_status) : null),
   },
 ]);
 
@@ -2402,6 +2616,63 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   >
                     {{ t("Mark series") }}
                   </RowActionBtn>
+                  <template v-if="isAdmin">
+                    <RowActionBtn
+                      tone="primary"
+                      icon="mdi-refresh"
+                      :disabled="!selectedSeriesEpisodeRow || seriesActionBusy"
+                      :loading="seriesActionSubmitting === 'rescrape' || seriesRescrapeRunning"
+                      :title="
+                        selectedSeriesEpisodeRow
+                          ? t('Rescrape selected recordings')
+                          : t('Select a row first')
+                      "
+                      @click="startSeriesRescrape"
+                    >
+                      {{ t("Rescrape selected") }}
+                    </RowActionBtn>
+                    <RowActionBtn
+                      tone="primary"
+                      icon="mdi-magnify"
+                      :disabled="!selectedSeriesEpisodeRow || seriesActionBusy"
+                      :title="
+                        selectedSeriesEpisodeRow
+                          ? t('Match manually')
+                          : t('Select a row first')
+                      "
+                      @click="openSeriesManual"
+                    >
+                      {{ t("Match manually") }}
+                    </RowActionBtn>
+                    <RowActionBtn
+                      tone="success"
+                      icon="mdi-check-circle-outline"
+                      :disabled="!selectedSeriesEpisodeRow || seriesActionBusy"
+                      :loading="seriesMarkingOk"
+                      :title="
+                        selectedSeriesEpisodeRow
+                          ? t('Mark selected NFOs as ok')
+                          : t('Select a row first')
+                      "
+                      @click="markSeriesNfoOk"
+                    >
+                      {{ t("NFO ok") }}
+                    </RowActionBtn>
+                    <RowActionBtn
+                      tone="error"
+                      icon="mdi-delete-outline"
+                      :disabled="!selectedSeriesEpisodeRow || seriesActionBusy"
+                      :loading="seriesDeleting"
+                      :title="
+                        selectedSeriesEpisodeRow
+                          ? t('Delete the .nfo files of the selected recordings')
+                          : t('Select a row first')
+                      "
+                      @click="askSeriesDelete"
+                    >
+                      {{ t("Delete .nfo") }}
+                    </RowActionBtn>
+                  </template>
                 </div>
                 <StatusPill tone="neutral">
                   {{
@@ -2424,6 +2695,27 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
               <template v-else>{{ t("Click on row to select") }}</template>
             </p>
           </div>
+
+          <v-alert
+            v-if="seriesActionError"
+            type="error"
+            variant="tonal"
+            density="compact"
+            closable
+            @click:close="seriesActionError = null"
+          >
+            {{ seriesActionError }}
+          </v-alert>
+          <v-alert
+            v-if="seriesActionMessage"
+            type="success"
+            variant="tonal"
+            density="compact"
+            closable
+            @click:close="seriesActionMessage = null"
+          >
+            {{ seriesActionMessage }}
+          </v-alert>
 
           <DataTable
             :rows="library.seriesResult.value.library || []"
@@ -2484,6 +2776,12 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ marks.statusLabel(row.status) }}
                 </StatusPill>
               </span>
+              <span v-else class="dt-empty-val">-</span>
+            </template>
+            <template #cell-nfo_status="{ row }">
+              <StatusPill v-if="row.nfo_status" :tone="nfoStatusTone(row.nfo_status)">
+                {{ nfoStatusLabel(row.nfo_status) }}
+              </StatusPill>
               <span v-else class="dt-empty-val">-</span>
             </template>
           </DataTable>
@@ -2588,6 +2886,27 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
     </div>
 
     <LibraryMoveDialog />
+    <ManualScrapeDialog v-if="seriesManual.path" :dialog="seriesManual" :warning="seriesActionError" />
+    <ConfirmDialog
+      v-model="seriesDeleteConfirmOpen"
+      :title="t('Delete .nfo files?')"
+      :confirm-label="t('Delete .nfo')"
+      confirm-color="error"
+      :loading="seriesDeleting"
+      persistent
+      @cancel="seriesDeletePath = null"
+      @confirm="confirmSeriesDelete"
+    >
+      <p>
+        {{
+          t(
+            "This deletes the .nfo sidecar of {count} selected recording(s). The video and all other sidecars stay untouched.",
+            { count: 1 },
+          )
+        }}
+      </p>
+      <p v-if="seriesDeletePath" class="dt-subtitle">{{ seriesDeletePath }}</p>
+    </ConfirmDialog>
   </div>
 </template>
 

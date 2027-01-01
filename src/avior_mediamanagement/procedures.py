@@ -2164,6 +2164,7 @@ def series_episodes(
                 # date, which the episode number cannot answer.
                 "recorded_at": _library_recorded_at_for(movie, metadata_rows),
                 "path": str(movie.path),
+                "nfo_status": _nfo_status_for(movie, metadata_rows),
                 "resolution": (
                     f"{movie.width}x{movie.height}" if movie.width and movie.height else None
                 ),
@@ -2780,6 +2781,21 @@ def _library_recorded_at_for(
     row = _library_metadata_for(movie, indexed_metadata)
     value = row.get("recorded_at") if row is not None else None
     return value if isinstance(value, str) and value else None
+
+
+def _nfo_status_for(
+    movie: MovieFile, indexed_metadata: Mapping[str, Mapping[str, object]]
+) -> str:
+    """Simplified NFO state for the episode inventory table."""
+    row = indexed_metadata.get(movie.path.as_posix())
+    status = row.get("nfo_status") if row is not None else None
+    if isinstance(status, str) and status.strip().casefold().startswith("check nfo file"):
+        return "check"
+    if row is not None and "nfo_mtime" in row:
+        has_nfo = row.get("nfo_mtime") is not None
+    else:
+        has_nfo = movie.nfo_modified is not None or bool(status)
+    return "ok" if has_nfo else "missing"
 
 
 def _recording_moment(

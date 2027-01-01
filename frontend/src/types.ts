@@ -347,6 +347,8 @@ export interface SeriesLibraryRow {
   status?: string | null;
   /** When the account set that status; null for marks made before the field. */
   status_at?: string | null;
+  /** Simplified NFO state shown in the episode inventory table. */
+  nfo_status?: "missing" | "check" | "ok" | null;
   play?: SeriesPlayLink[];
 }
 
