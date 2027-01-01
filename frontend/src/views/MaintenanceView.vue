@@ -42,6 +42,8 @@ const loading = ref(false);
 const error = ref<string | null>(null);
 const root = ref("");
 const rootQuery = useDebouncedRef(() => root.value.trim(), TYPING_PAUSE_MS);
+const title = ref("");
+const titleQuery = useDebouncedRef(() => title.value.trim(), TYPING_PAUSE_MS);
 const loaded = ref(false);
 
 const filterKeys = [
@@ -370,6 +372,7 @@ async function loadDiscrepancies(): Promise<void> {
   error.value = null;
   try {
     const parsedFilters = JSON.parse(filtersQuery.value) as Record<string, string>;
+    if (titleQuery.value) parsedFilters.title = titleQuery.value;
     const response = await getScrapeDiscrepancies({
       limit: 500,
       root: rootQuery.value || undefined,
@@ -409,6 +412,7 @@ function stopPolls(): void {
 onDeactivated(stopPolls);
 onBeforeUnmount(stopPolls);
 watch(rootQuery, () => void loadDiscrepancies());
+watch(titleQuery, () => void loadDiscrepancies());
 watch(filtersQuery, () => void loadDiscrepancies());
 </script>
 
@@ -441,6 +445,14 @@ watch(filtersQuery, () => void loadDiscrepancies());
           v-model="root"
           class="filter-field"
           :label="t('Media path prefix')"
+          density="compact"
+          hide-details
+          clearable
+        />
+        <v-text-field
+          v-model="title"
+          class="filter-field"
+          :label="t('Film title')"
           density="compact"
           hide-details
           clearable

@@ -1246,6 +1246,7 @@ export const de: Record<string, string> = {
   Path: "Pfad",
   "TMDB ID": "TMDB-ID",
   "Media path prefix": "Mediapfad-Präfix",
+  "Film title": "Filmtitel",
   "{count} discrepancy(s)": "{count} Abweichung(en)",
   "No scrape discrepancies found.": "Keine Scrape-Abweichungen gefunden.",
   "Showing the first {count} of {total} discrepancies": "Zeige die ersten {count} von {total} Abweichungen",

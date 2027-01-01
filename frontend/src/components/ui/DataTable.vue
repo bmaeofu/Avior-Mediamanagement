@@ -123,8 +123,17 @@ const totalColSpan = computed(
 const hasFiller = computed(() => !props.columns.some((col) => col.grow));
 
 const root = ref<HTMLElement | null>(null);
+const headerRow = ref<HTMLTableRowElement | null>(null);
 let observer: ResizeObserver | null = null;
+let headerObserver: ResizeObserver | null = null;
 let fittedWidth = 0;
+
+function updateHeaderHeight(): void {
+  const el = root.value;
+  const row = headerRow.value;
+  if (!el || !row) return;
+  el.style.setProperty("--dt-header-height", `${row.getBoundingClientRect().height}px`);
+}
 
 /**
  * Picks the roomiest layout in which the rows fit the page: 0 normal, 1 tight
@@ -152,14 +161,33 @@ function fit(): void {
 
 onMounted(() => {
   fit();
+  updateHeaderHeight();
   observer = new ResizeObserver(() => {
-    if (root.value && root.value.clientWidth !== fittedWidth) fit();
+    if (root.value && root.value.clientWidth !== fittedWidth) {
+      fit();
+      updateHeaderHeight();
+    }
   });
   if (root.value) observer.observe(root.value);
-  void document.fonts?.ready.then(fit);
+  headerObserver = new ResizeObserver(updateHeaderHeight);
+  if (headerRow.value) headerObserver.observe(headerRow.value);
+  void document.fonts?.ready.then(() => {
+    fit();
+    updateHeaderHeight();
+  });
 });
-onBeforeUnmount(() => observer?.disconnect());
-watch([displayedRows, () => props.columns], fit, { flush: "post" });
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  headerObserver?.disconnect();
+});
+watch(
+  [displayedRows, () => props.columns],
+  () => {
+    fit();
+    updateHeaderHeight();
+  },
+  { flush: "post" },
+);
 
 function isSortable(col: DataTableColumn<T>): boolean {
   return col.sortable !== false;
@@ -267,7 +295,7 @@ function onRowKeydown(row: T, event: KeyboardEvent): void {
     <div class="dt-scroll">
       <table class="dt-table">
         <thead>
-          <tr>
+          <tr ref="headerRow">
             <th v-if="selectable" class="dt-col-select">
               <label class="dt-check">
                 <input

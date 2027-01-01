@@ -641,6 +641,18 @@ def test_library_scrape_discrepancies_threshold_and_admin(tmp_path: Path) -> Non
         ).json()
         assert rooted["total"] == 1
         assert rooted["rows"][0]["path"] == "/media/tv/Film f.mkv"
+        by_title = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"title": "film d"}'},
+        ).json()
+        assert by_title["total"] == 1
+        assert [row["path"] for row in by_title["rows"]] == ["/media/tv/Film d.mkv"]
+        directory_only = client.get(
+            "/api/library/scrape-discrepancies",
+            params={"filters": '{"title": "tv"}'},
+        ).json()
+        assert directory_only["total"] == 0
+
         filtered = client.get(
             "/api/library/scrape-discrepancies",
             params={"filters": '{"nfo_year": "1903"}'},

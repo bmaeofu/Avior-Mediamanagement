@@ -550,7 +550,7 @@ In a table row, Space and Enter select the row only when the row itself has the 
 
 The **Maintenance** tab has two sub-tabs: **Scrape Discrepancies** (default, admin-only) and **Clean recording drive**.
 
-In **Scrape Discrepancies**, use the **Recommendation** dropdown to show matching NFOs, wrongly assigned NFOs or recordings without a recommendation. **All recommendations** clears this filter without changing other filters. Counts cover all matches, not just the first 500 rows.
+In **Scrape Discrepancies**, use the **Recommendation** dropdown to show matching NFOs, wrongly assigned NFOs or recordings without a recommendation. **All recommendations** clears this filter without changing other filters. Counts cover all matches, not just the first 500 rows. The **Media path prefix** field filters the full path, while **Film title** matches only the recording's file name, not its directory names. The column filter row stays pinned below the table header while the table scrolls.
 
 **Add rating selected** updates existing NFOs. **Rescrape selected** creates new NFOs and then runs Add Rating. Both actions send only the action and selected library paths to Avior-Dedup. Avior-Dedup owns plot options and score thresholds; it uses the same central LLM service for model calls. Save selection settings in Avior-Dedup's Scraper and Add Rating forms. Changes apply to the next job without redeploying Mediamanagement. Remove the obsolete `maintenance.scrape` block from older YAML files before upgrading.
 

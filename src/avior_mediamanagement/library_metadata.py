@@ -268,6 +268,7 @@ class LibraryMetadataIndex:
             "nfo_score_type", "nfo_status", "info_line", "tmdb_id", "genre",
             "content_genres", "resolution", "log_status", "nfo_recommendation",
         }
+        filter_columns = allowed | {"title"}
         if sort not in allowed:
             sort = "path"
         direction = "DESC" if order == "desc" else "ASC"
@@ -288,10 +289,18 @@ class LibraryMetadataIndex:
             return column
 
         for key, raw in (filters or {}).items():
-            if key not in allowed:
+            if key not in filter_columns:
                 continue
             value = str(raw).strip()
             if not value:
+                continue
+            if key == "title":
+                # Match only the file name, not the genre/series directories.
+                where += (
+                    " AND LOWER(COALESCE(substr(path, length(rtrim(path,"
+                    " replace(path, '/', ''))) + 1), '')) LIKE ?"
+                )
+                params.append(f"%{value.lower()}%")
                 continue
             column = expression(key)
             if key == "nfo_recommendation" and value == "missing":

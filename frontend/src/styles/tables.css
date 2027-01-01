@@ -93,7 +93,9 @@
 }
 
 .dt-table thead tr.dt-filter-row th {
-  position: static;
+  position: sticky;
+  top: var(--dt-header-height, 0px);
+  z-index: 2;
   padding: 4px 6px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
