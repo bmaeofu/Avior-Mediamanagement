@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { ManualScrapeState } from "../../composables/useManualScrape";
-import { t, tServer } from "../../i18n";
+import { t, tn, tServer } from "../../i18n";
 import ConfirmDialog from "../ui/ConfirmDialog.vue";
 import DataTable from "../ui/DataTable.vue";
 
@@ -9,6 +9,12 @@ const props = defineProps<{ dialog: ManualScrapeState; warning: string | null }>
 const preview = computed(() => props.dialog.preview);
 const candidate = computed(() => props.dialog.selectedRow);
 const show = computed(() => props.dialog.series ?? (candidate.value?.kind === "series" ? candidate.value : null));
+const hitCount = computed(() => {
+  const count = props.dialog.rows.length;
+  return preview.value?.has_more
+    ? t("At least {total} hits", { total: count })
+    : tn(count, "{count} hit", "{count} hits");
+});
 const progress = computed(() => {
   if (props.dialog.pending) return t("Saving NFO…");
   switch (preview.value?.stage) {
@@ -91,6 +97,7 @@ const selection = computed(() => {
           />
           <span v-else>{{ t("No seasons available.") }}</span>
         </div>
+        <p v-if="preview && dialog.idle" class="dt-subtitle" role="status" aria-live="polite">{{ hitCount }}</p>
         <DataTable
           v-if="preview && (dialog.rows.length || dialog.idle)" :key="preview.view"
           :rows="dialog.rows" :columns="dialog.columns" row-key="id" initial-sort-key="score" initial-sort-desc

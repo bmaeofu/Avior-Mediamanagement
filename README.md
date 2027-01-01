@@ -575,8 +575,10 @@ and episodes up to four years earlier or later, including both endpoints.
 Unknown years do not exclude matches. Select a series and season to see
 episodes; the series premiere year is not a filter.
 
-The shared library score determines the order. Plot similarity from the
-shared library is shown for each candidate without changing that score.
+The dialog shows the number of matches that satisfy the search conditions
+and the selected season. While more provider pages remain, this is a lower
+bound. The shared library score determines the order. Plot similarity from
+the shared library is shown for each candidate without changing that score.
 Chat explains the top ten matches, including ties at tenth place, and
 breaks score ties only. Load
 more results or request more assessments as needed. If a provider or chat
