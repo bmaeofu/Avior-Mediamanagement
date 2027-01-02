@@ -908,7 +908,7 @@ Enter a series name to display three views built from the same series key used b
 
 A recording named `Serie - Folge` and an airing named `Serie (716)` group into the same series view, and each library row includes playback links for the configured targets.
 
-The episode progress card and the action area beside **NFO zu Episoden ergänzen** provide **Lauf abbrechen** while a run is active. Cancellation stops between provider requests and does not write the current episode. Each run writes an `episode-prefill` start line per series, a result line per episode with status and reason, and a summary line per series to the application log.
+The episode progress card and the action area beside **NFO zu Episoden ergänzen** provide **Lauf abbrechen** while a run is active. Cancellation stops between provider requests and does not write the current episode. Each run writes an `episode-prefill` start line per series, a result line per episode with status, reason and provider warnings, and a summary line per series to the application log.
 
 ## Play a recording on the client
 

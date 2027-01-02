@@ -8069,7 +8069,8 @@ def test_episode_prefill_logs_series_start_each_episode_and_summary(tmp_path: Pa
     status = {
         "results": [
             {"path": job["paths"][0], "status": "applied", "reason": None},
-            {"path": job["paths"][1], "status": "failed", "reason": "provider_unavailable"},
+            {"path": job["paths"][1], "status": "failed", "reason": "provider_unavailable",
+             "warnings": ["OMDb: Anfrage fehlgeschlagen."]},
         ],
         "current": None, "running": False,
     }
@@ -8083,6 +8084,7 @@ def test_episode_prefill_logs_series_start_each_episode_and_summary(tmp_path: Pa
     assert sum("Folge 1.mkv: ergänzt" in line for line in messages) == 1
     assert sum("Folge 2.mkv: fehlgeschlagen (provider_unavailable)" in line for line in messages) == 1
     assert any("1 ergänzt, 0 übersprungen, 1 fehlgeschlagen" in line for line in messages)
+    assert any("OMDb: Anfrage fehlgeschlagen." in str(entry.get("detail") or "") for entry in entries)
 
 
 def test_episode_prefill_endpoints_require_admin_and_index(tmp_path: Path) -> None:

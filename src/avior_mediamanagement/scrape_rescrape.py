@@ -179,6 +179,7 @@ class _EpisodeResult(BaseModel):
     reason: str | None = None
     ok: bool | None = None
     afterworks: list[_EpisodeAfterwork] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class _EpisodeStatus(BaseModel):
@@ -222,6 +223,9 @@ def _validate_episode_status(
         counts[result.status] += 1
         if result.reason is not None:
             result.reason = _public_message(result.reason, environment)
+        result.warnings = [
+            _public_message(warning, environment) for warning in result.warnings
+        ]
         for work in result.afterworks:
             if work.error:
                 work.error = _public_message(work.error, environment)

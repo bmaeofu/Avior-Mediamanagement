@@ -602,6 +602,9 @@ class EpisodePrefillRunner:
         series = job.get("name") or job.get("series_name") or "Serie"
         job_id = job.get("client_job_id") or ""
         detail = f"Pfad: {path}" + (f" · Grund: {reason}" if reason else "")
+        warnings = [str(item) for item in (result.get("warnings") or []) if str(item).strip()]
+        if warnings:
+            detail += " · Hinweise: " + "; ".join(warnings[:5])
         level = "warning" if status == "failed" else "info"
         self._record_log(
             level,
