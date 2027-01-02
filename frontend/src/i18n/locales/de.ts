@@ -1253,7 +1253,7 @@ export const de: Record<string, string> = {
   "Rescrape selected": "Auswahl neu scrapen",
   "Match manually": "Manuell zuordnen",
   "Recording {index} of {total}": "Aufnahme {index} von {total}",
-  "No recording description. Searching by file name.": "Keine Aufnahmebeschreibung. Suche nach Dateiname.",
+  "No recording description. Searching by file name.": "Keine Aufnahmebeschreibung. Suche nach Dateiname und Ordner.",
   "Production year {year} · Search range {from}–{to}": "Produktionsjahr {year} · Suchbereich {from}–{to}",
   "No production year. All years included.": "Kein Produktionsjahr. Alle Jahre berücksichtigt.",
   "Original title": "Originaltitel",
