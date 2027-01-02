@@ -8044,6 +8044,47 @@ def test_episode_prefill_status_payload_omits_plan_and_only_saves_changes(tmp_pa
     assert len(writes) == first
 
 
+def test_episode_prefill_logs_series_start_each_episode_and_summary(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from avior_mediamanagement.applog import ApplicationLog
+    from avior_mediamanagement.episode_prefill import EpisodePrefillRunner
+
+    log = ApplicationLog(tmp_path)
+    runner = EpisodePrefillRunner(
+        SimpleNamespace(state_dir=tmp_path, environment={}, log=log),
+        lambda _paths: None,
+    )
+    job = {
+        "key": "series", "name": "Serie", "client_job_id": "job-1",
+        "series_name": "Serie", "timeout_seconds": 60,
+        "paths": ["/media/tv/SerienHD/Serie/Folge 1.mkv", "/media/tv/SerienHD/Serie/Folge 2.mkv"],
+        "hints": {}, "local_results": [], "dedup_results": [],
+        "state": "polling", "post_attempted": True, "accepted": True,
+        "cancel_sent": False, "refreshed_paths": [], "error": None,
+        "cancelled": False, "provider_notices": [],
+    }
+    runner.state["series_jobs"] = [job]
+    runner._log_series_start(job)
+    status = {
+        "results": [
+            {"path": job["paths"][0], "status": "applied", "reason": None},
+            {"path": job["paths"][1], "status": "failed", "reason": "provider_unavailable"},
+        ],
+        "current": None, "running": False,
+    }
+    runner._adopt_status(job, status)
+    runner._adopt_status(job, status)
+    runner._log_series_summary(job, "complete")
+    entries = log.entries(area="episode-prefill", limit=20)["entries"]
+    messages = [entry["message"] for entry in entries]
+    assert len(entries) == 4
+    assert any("Serie: Start (2 Folgen)" in line for line in messages)
+    assert sum("Folge 1.mkv: ergänzt" in line for line in messages) == 1
+    assert sum("Folge 2.mkv: fehlgeschlagen (provider_unavailable)" in line for line in messages) == 1
+    assert any("1 ergänzt, 0 übersprungen, 1 fehlgeschlagen" in line for line in messages)
+
+
 def test_episode_prefill_endpoints_require_admin_and_index(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 

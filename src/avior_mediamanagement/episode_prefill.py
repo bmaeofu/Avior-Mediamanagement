@@ -581,6 +581,75 @@ class EpisodePrefillRunner:
         state["failed"] = failed
         state["results"] = results
 
+    def _record_log(self, level: str, message: str, *, key: str, detail: str | None = None) -> None:
+        logger = getattr(self.service, "log", None)
+        if logger is None:
+            return
+        try:
+            logger.record(level, "episode-prefill", message, key=key, detail=detail)
+        except Exception:  # noqa: BLE001 - a log failure must not stop the job
+            logging.getLogger(__name__).exception("episode prefill log could not be written")
+
+    def _log_episode_result(self, job: Mapping[str, Any], result: Mapping[str, Any]) -> None:
+        path = str(result.get("path") or "")
+        status = str(result.get("status") or "")
+        reason = result.get("reason")
+        label = {"applied": "ergänzt", "skipped": "übersprungen", "failed": "fehlgeschlagen"}.get(
+            status, status or "Ergebnis"
+        )
+        if reason:
+            label = f"{label} ({reason})"
+        series = job.get("name") or job.get("series_name") or "Serie"
+        job_id = job.get("client_job_id") or ""
+        detail = f"Pfad: {path}" + (f" · Grund: {reason}" if reason else "")
+        level = "warning" if status == "failed" else "info"
+        self._record_log(
+            level,
+            f"NFO zu Episoden ergänzen: {series}: {Path(path).name}: {label}",
+            key=f"{job_id}:{path}",
+            detail=detail,
+        )
+
+    def _log_series_start(self, job: Mapping[str, Any]) -> None:
+        series = job.get("name") or job.get("series_name") or "Serie"
+        paths = self._all_paths(job)
+        self._record_log(
+            "info",
+            f"NFO zu Episoden ergänzen: {series}: Start ({len(paths)} Folgen)",
+            key=f"{job.get('client_job_id') or ''}:start",
+        )
+
+    def _job_counts(self, job: Mapping[str, Any]) -> dict[str, int]:
+        counts = {"total": len(self._all_paths(job)), "applied": 0, "skipped": 0, "failed": 0}
+        seen: set[str] = set()
+        for item in [*(job.get("local_results") or []), *(job.get("dedup_results") or [])]:
+            path = str(item.get("path") or "")
+            if not path or path in seen:
+                continue
+            seen.add(path)
+            status = item.get("status")
+            if status in ("applied", "skipped", "failed"):
+                counts[status] += 1
+        return counts
+
+    def _log_series_summary(self, job: Mapping[str, Any], outcome: str | None = None) -> None:
+        series = job.get("name") or job.get("series_name") or "Serie"
+        counts = self._job_counts(job)
+        suffix = ""
+        if outcome == "cancelled":
+            suffix = " · abgebrochen"
+        elif outcome == "error":
+            suffix = " · Fehler"
+        elif outcome == "stopped":
+            suffix = " · angehalten"
+        self._record_log(
+            "warning" if counts["failed"] else "info",
+            f"NFO zu Episoden ergänzen: {series}: fertig – {counts['applied']} ergänzt, "
+            f"{counts['skipped']} übersprungen, {counts['failed']} fehlgeschlagen{suffix}",
+            key=f"{job.get('client_job_id') or ''}:summary",
+            detail=f"{counts['total']} Folgen gesamt",
+        )
+
     def _public_pending_locked(self) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         for entry in self.state.get("pending_afterworks") or []:
@@ -693,9 +762,17 @@ class EpisodePrefillRunner:
             self.state.update(fresh)
             self._recount_locked(self.state)
             self._save_locked()
+            pending_logs = list(plans)
             if active:
                 self._start_worker(recovery=False)
-            return self.public_status()
+            status = self.public_status()
+        for job in pending_logs:
+            self._log_series_start(job)
+            for item in job.get("local_results") or []:
+                self._log_episode_result(job, item)
+            if not job.get("paths"):
+                self._log_series_summary(job)
+        return status
 
     def request_cancel(self) -> dict[str, Any]:
         need_recovery = False
@@ -862,6 +939,7 @@ class EpisodePrefillRunner:
                     self.state["client_job_id"] = job.get("client_job_id")
                     self._save_locked()
                 outcome = self._process_series_job(job)
+                self._log_series_summary(job, outcome)
                 if outcome == "stopped":
                     return
                 if outcome in ("cancelled", "error"):
@@ -1161,9 +1239,17 @@ class EpisodePrefillRunner:
         new_results = [dict(result) for result in status.get("results") or []]
         changed = False
         with self._lock:
-            if job.get("dedup_results") != new_results:
+            previous_results = list(job.get("dedup_results") or [])
+            if previous_results != new_results:
                 job["dedup_results"] = new_results
                 changed = True
+                previous_paths = {str(item.get("path")) for item in previous_results}
+                new_log_results = [
+                    item for item in new_results
+                    if str(item.get("path")) not in previous_paths
+                ]
+            else:
+                new_log_results = []
             notices = list(job.get("provider_notices") or [])
             state_notices = self.state.setdefault("provider_notices", [])
             for notice in status.get("provider_notices") or []:
@@ -1199,6 +1285,8 @@ class EpisodePrefillRunner:
             if changed:
                 self._recount_locked(self.state)
                 self._save_locked()
+        for result in new_log_results:
+            self._log_episode_result(job, result)
         for path in new_applied:
             self._mark_refreshed(job, path)
         with self._lock:

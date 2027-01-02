@@ -2064,6 +2064,21 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
                   {{ episodePrefillButtonLabel }}
                 </RowActionBtn>
                 <RowActionBtn
+                  v-if="isAdmin && episodePrefill.status.value?.running"
+                  tone="error"
+                  icon="mdi-stop-circle-outline"
+                  :disabled="!episodePrefill.canCancel.value"
+                  :loading="episodePrefill.cancelling.value"
+                  :title="
+                    episodePrefill.isCancelling.value
+                      ? t('Cancelling after the current episode…')
+                      : t('Cancel run')
+                  "
+                  @click="episodePrefill.cancel()"
+                >
+                  {{ episodePrefill.isCancelling.value ? t("Stopping…") : t("Cancel run") }}
+                </RowActionBtn>
+                <RowActionBtn
                   tone="neutral"
                   icon="mdi-vote-outline"
                   :disabled="!isAdmin || library.seriesRatingPrefillBusy.value"

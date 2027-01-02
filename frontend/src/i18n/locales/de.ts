@@ -1321,6 +1321,8 @@ export const de: Record<string, string> = {
   Cancelled: "Abgebrochen",
   "Cancelling after the current episode…": "Abbruch nach der aktuellen Episode läuft…",
   "Cancel assignment": "Ergänzung abbrechen",
+  "Cancel run": "Lauf abbrechen",
+  "Stopping…": "Wird abgebrochen…",
   Total: "Gesamt",
   Assigned: "Ergänzt",
   "Current series": "Aktuelle Serie",

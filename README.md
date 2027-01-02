@@ -894,6 +894,7 @@ Current log areas:
 - `lists`: a title listed on both include and exclude lists (where exclusion wins).
 - `library`: a scan error, or an index built from fewer roots than configured.
 - `cycle`: a failed reconciliation and its error message.
+- `episode-prefill`: start, per-episode result and summary lines for **NFO zu Episoden ergänzen**.
 
 ## Series tab
 
@@ -906,6 +907,8 @@ Enter a series name to display three views built from the same series key used b
 | Airing ahead | latest EPG snapshot with rule decisions and timer plans |
 
 A recording named `Serie - Folge` and an airing named `Serie (716)` group into the same series view, and each library row includes playback links for the configured targets.
+
+The episode progress card and the action area beside **NFO zu Episoden ergänzen** provide **Lauf abbrechen** while a run is active. Cancellation stops between provider requests and does not write the current episode. Each run writes an `episode-prefill` start line per series, a result line per episode with status and reason, and a summary line per series to the application log.
 
 ## Play a recording on the client
 
