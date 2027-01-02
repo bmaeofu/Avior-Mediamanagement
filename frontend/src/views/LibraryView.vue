@@ -1569,7 +1569,7 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
       </SectionHeader>
 
       <v-card
-        v-if="isAdmin && episodePrefill.hasStatus.value"
+        v-if="isAdmin && episodePrefill.running.value"
         class="content-card episode-prefill-card"
         elevation="0"
         role="status"
