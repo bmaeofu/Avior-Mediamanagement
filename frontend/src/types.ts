@@ -504,7 +504,7 @@ export interface SeriesRatingPrefillStatus {
 
 export type SeriesGuidePrefillStatus = SeriesRatingPrefillStatus;
 
-export type EpisodePrefillPhase = "waiting" | "running" | "complete" | "error" | "cancelled";
+export type EpisodePrefillPhase = "planning" | "waiting" | "running" | "complete" | "error" | "cancelled";
 
 export interface EpisodePrefillAfterwork {
   path: string;

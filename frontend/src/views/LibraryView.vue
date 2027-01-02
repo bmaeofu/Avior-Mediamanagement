@@ -76,6 +76,8 @@ const episodePrefillPhase = computed(() => {
     return t("Cancelling after the current episode…");
   }
   switch (current.phase) {
+    case "planning":
+      return t("Building episode plan");
     case "waiting":
       return t("Waiting for a free scraper");
     case "running":
@@ -94,6 +96,7 @@ const episodePrefillPhase = computed(() => {
 const episodePrefillButtonLabel = computed(() => {
   const current = episodePrefill.status.value;
   if (current?.running) {
+    if (current.phase === "planning") return t("Building episode plan");
     if (current.phase === "waiting") return t("Waiting for a free scraper");
     return t("Assigning episodes {done}/{total}", {
       done: current.done,
@@ -1597,7 +1600,8 @@ const seriesAiringColumns = computed<DataTableColumn<SeriesAiringRow>[]>(() => [
           </v-btn>
         </div>
         <v-progress-linear
-          v-if="episodePrefill.progress.value !== null"
+          v-if="episodePrefill.progress.value !== null || episodePrefill.status.value?.phase === 'planning'"
+          :indeterminate="episodePrefill.status.value?.phase === 'planning'"
           :model-value="episodePrefill.progress.value ?? 0"
           color="primary"
           height="6"

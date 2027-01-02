@@ -409,10 +409,15 @@ def _guide_for(service, key: str) -> Any:
         return None
 
 
-def build_plan(service, base, timeout_seconds: int) -> list[dict[str, Any]]:
+def build_plan(service, base, timeout_seconds: int, *, cancelled=None) -> list[dict[str, Any]]:
+    def stop_requested() -> bool:
+        return bool(cancelled()) if callable(cancelled) else False
+
     patterns = service.config.series.episode_patterns
     plans: list[dict[str, Any]] = []
     for key, name in episode_prefill_candidates(base):
+        if stop_requested():
+            return []
         records = sorted(
             list(getattr(base, "members", {}).get(key, ())),
             key=lambda record: str(getattr(record, "path", "")),
@@ -424,6 +429,8 @@ def build_plan(service, base, timeout_seconds: int) -> list[dict[str, Any]]:
         dedup_paths: list[str] = []
         hints: dict[str, dict[str, int | None]] = {}
         for record in records:
+            if stop_requested():
+                return []
             path_value = str(getattr(record, "path", ""))
             if not path_value:
                 continue
@@ -738,44 +745,23 @@ class EpisodePrefillRunner:
                 or self.state.get("pending_afterworks")
             ):
                 return self.public_status()
-        timeout = int(self.service.config.series.episode_prefill_timeout_seconds)
-        plans = build_plan(self.service, base, timeout)
-        with self._lock:
-            if (
-                self.worker_alive()
-                or self.state.get("running")
-                or self._unresolved_locked()
-                or self.state.get("pending_afterworks")
-            ):
-                return self.public_status()
+            timeout = int(self.service.config.series.episode_prefill_timeout_seconds)
             self._cancel_event.clear()
             fresh = default_state()
-            active = any(job.get("state") == "planned" and job.get("paths") for job in plans)
             fresh.update(
-                running=active,
-                phase="waiting" if active else "complete",
+                running=True,
+                phase="planning",
                 started_at=time.time(),
                 timeout_seconds=timeout,
-                series_jobs=plans,
-                client_job_id=plans[0]["client_job_id"] if plans else None,
-                slot_acquired=not active,
-                finished_at=None if active else time.time(),
+                slot_acquired=False,
+                finished_at=None,
             )
             self.state.clear()
             self.state.update(fresh)
-            self._recount_locked(self.state)
             self._save_locked()
-            pending_logs = list(plans)
-            if active:
-                self._start_worker(recovery=False)
             status = self.public_status()
-        for job in pending_logs:
-            self._log_series_start(job)
-            for item in job.get("local_results") or []:
-                self._log_episode_result(job, item)
-            if not job.get("paths"):
-                self._log_series_summary(job)
-        return status
+            self._start_worker(recovery=False, base=base)
+            return status
 
     def request_cancel(self) -> dict[str, Any]:
         need_recovery = False
@@ -872,13 +858,21 @@ class EpisodePrefillRunner:
             self.state["phase"] = "complete"
         self._save_locked()
 
-    def _start_worker(self, *, recovery: bool) -> None:
+    def _plan_cancelled(self) -> bool:
+        with self._lock:
+            return bool(
+                self._stop_event.is_set()
+                or self.state.get("cancel_requested")
+                or self.state.get("cancelled")
+            )
+
+    def _start_worker(self, *, recovery: bool, base=None) -> None:
         with self._lock:
             if self.worker_alive():
                 return
             worker = threading.Thread(
                 target=self._run_worker,
-                args=(recovery,),
+                args=(recovery, base),
                 daemon=True,
                 name="episode-prefill",
             )
@@ -894,9 +888,39 @@ class EpisodePrefillRunner:
 
     # --- worker -----------------------------------------------------------
 
-    def _run_worker(self, recovery: bool) -> None:
+    def _run_worker(self, recovery: bool, base=None) -> None:
         current = threading.current_thread()
         try:
+            if not recovery and base is not None:
+                with self._lock:
+                    timeout = int(self.state.get("timeout_seconds") or 60)
+                plans = build_plan(self.service, base, timeout, cancelled=self._plan_cancelled)
+                with self._lock:
+                    if self._stop_event.is_set():
+                        return
+                    if self.state.get("cancel_requested") or self.state.get("cancelled"):
+                        return
+                    active = any(
+                        job.get("state") == "planned" and job.get("paths") for job in plans
+                    )
+                    self.state.update(
+                        series_jobs=plans,
+                        running=active,
+                        phase="waiting" if active else "complete",
+                        client_job_id=plans[0]["client_job_id"] if plans else None,
+                        slot_acquired=not active,
+                        finished_at=None if active else time.time(),
+                    )
+                    self._recount_locked(self.state)
+                    self._save_locked()
+                for job in plans:
+                    self._log_series_start(job)
+                    for item in job.get("local_results") or []:
+                        self._log_episode_result(job, item)
+                    if not job.get("paths"):
+                        self._log_series_summary(job)
+                if not active:
+                    return
             if not recovery:
                 while True:
                     if self._stop_event.is_set():

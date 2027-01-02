@@ -1306,6 +1306,7 @@ export const de: Record<string, string> = {
   "Filter {column}": "{column} filtern",
   "Select rows first": "Zuerst Zeilen auswählen",
   "Automatic episode assignment": "NFO zu Episoden ergänzen",
+  "Building episode plan": "Episodenplan wird erstellt",
   "Time limit per episode (seconds)": "Zeitlimit pro Episode (Sekunden)",
   "Enter a whole number of seconds between 15 and 600.":
     "Eine ganze Zahl Sekunden zwischen 15 und 600 eingeben.",

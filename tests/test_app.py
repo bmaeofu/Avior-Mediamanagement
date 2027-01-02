@@ -8104,6 +8104,41 @@ def test_episode_prefill_endpoints_require_admin_and_index(tmp_path: Path) -> No
         assert client.get(_PREFILL_URL).json()["total"] == 0
 
 
+def test_episode_prefill_planning_phase_is_visible_before_build_finishes(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    import avior_mediamanagement.episode_prefill as prefill
+
+    app, service = _prefill_app(tmp_path)
+    base = _prefill_base([])
+    monkeypatch.setattr(service, "series_catalog_base", lambda: base)
+    entered = threading.Event()
+    release = threading.Event()
+    real_build = prefill.build_plan
+
+    def slow_build(*args, **kwargs):
+        entered.set()
+        assert release.wait(3)
+        return real_build(*args, **kwargs)
+
+    monkeypatch.setattr(prefill, "build_plan", slow_build)
+    with TestClient(app) as client:
+        client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
+        started = client.post(_PREFILL_URL)
+        assert started.status_code == 200
+        assert started.json()["running"] is True and started.json()["phase"] == "planning"
+        assert entered.wait(2)
+        assert client.get(_PREFILL_URL).json()["phase"] == "planning"
+        release.set()
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            status = client.get(_PREFILL_URL).json()
+            if not status["running"]:
+                break
+            time.sleep(0.01)
+        assert status["running"] is False and status["phase"] == "complete"
+
+
 def test_episode_prefill_target_selection_hints_payload_and_counts(tmp_path: Path, monkeypatch) -> None:
     import sqlite3
     from fastapi.testclient import TestClient
@@ -8238,7 +8273,14 @@ def test_episode_prefill_waits_for_scraper_slot_and_cancel_is_immediate(tmp_path
         client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
         started = client.post(_PREFILL_URL)
         assert started.status_code == 200
-        assert started.json()["running"] is True and started.json()["phase"] == "waiting"
+        assert started.json()["running"] is True and started.json()["phase"] == "planning"
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            status = client.get(_PREFILL_URL).json()
+            if status["phase"] == "waiting":
+                break
+            time.sleep(0.01)
+        assert status["phase"] == "waiting"
         second = client.post(_PREFILL_URL)
         assert second.status_code == 200 and second.json()["running"] is True
         assert calls == []
@@ -8592,7 +8634,14 @@ def test_episode_prefill_waiting_slot_releases_and_cancel_allows_restart(tmp_pat
     with TestClient(app) as client:
         client.post("/api/auth/login", json={"username": "admin", "password": "startpasswort-1"})
         started = client.post(_PREFILL_URL).json()
-        assert started["running"] is True and started["phase"] == "waiting"
+        assert started["running"] is True and started["phase"] == "planning"
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            current = client.get(_PREFILL_URL).json()
+            if current["phase"] == "waiting":
+                break
+            time.sleep(0.01)
+        assert current["phase"] == "waiting"
         assert calls == []
         cancelled = client.delete(_PREFILL_URL).json()
         assert cancelled["running"] is False and cancelled["phase"] == "cancelled"
