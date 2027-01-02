@@ -65,7 +65,8 @@ Voraussetzung: frische Datenbank (Volume leeren oder neuen Stack mit frischem Vo
 ## Wiedergabe (Play-Button)
 
 Im Film-Detail gibt es einen **Abspielen**-Button. Er startet den Film im lokalen
-Player, sofern die Datei in der Mediathek liegt.
+Player, sofern die Datei in der Mediathek liegt. **Esc** schließt die
+Detailansicht.
 
 **Serverseitig**
 
