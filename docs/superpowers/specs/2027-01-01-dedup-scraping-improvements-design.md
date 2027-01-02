@@ -102,9 +102,15 @@ Regeln:
   Staffel ist kein Netzwerkfehler.
 - Die Bewertung liefert exakte und – nur für Anzeigezwecke –
   Teilstring-Treffer getrennt (`exact: true/false`).
-- Für die Automatik zählen ausschließlich exakte Treffer. Es muss genau eine
-  Serienidentität und genau eine Episodenidentität geben; mehrere passende
-  Episoden oder widersprüchliche Anbieterangaben ergeben `ambiguous`.
+- Für die Automatik muss es genau eine Serienidentität und genau eine
+  Episodenidentität geben. Ein exakter Titel bestimmt die Episodennummer; ein
+  anderer Anbieter darf dieselbe Episode über Staffel-/Episodennummer und
+  übereinstimmende Kennungen bestätigen, auch wenn sein lokalisierter Titel
+  abweicht. Fehlt ein exakter Titel, kann ein eindeutiger Staffel-/Folgenhinweis
+  die Nummer bestimmen, wenn alle konfigurierten Anbieter diese Nummer führen
+  und ihre Details übereinstimmen. Teilstringtreffer ohne bestätigte Nummer,
+  mehrere passende Episoden, fehlende Zielnummern oder widersprüchliche
+  Anbieterangaben ergeben `ambiguous`/`provider_conflict` und keinen Schreibvorgang.
 - Die bestehende Anbieterauflösung mit `fetch_choice`/`_Step.resolve` bleibt
   die letzte Prüfung vor dem Schreiben.
 - Es werden keine Chat-/KI-Aufrufe und keine Plot-Ähnlichkeit verwendet.

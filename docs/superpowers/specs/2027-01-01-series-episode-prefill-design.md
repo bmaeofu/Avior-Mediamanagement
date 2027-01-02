@@ -99,12 +99,20 @@ Automatisch geschrieben wird nur, wenn sämtliche Bedingungen erfüllt sind:
    dieselbe Serie. Die verpflichtenden Suchbegriffe, Seiten und
    Vollständigkeitsprüfungen stehen in der Dedup-Spec.
 3. Die bestimmte Staffel wird bei allen für den Lauf konfigurierten Anbietern
-   (TMDb, OMDb) vollständig abgerufen. Innerhalb dieser Staffel existiert
-   genau eine passende Episode mit exakter, normalisierter
-   Titelübereinstimmung; Teilstring- oder unscharfe Treffer reichen für die
-   Automatik nicht aus.
-4. Mehrere passende Episoden in der Staffel oder widersprüchliche
-   Staffel-/Folgenangaben zwischen Anbietern führen zum Überspringen.
+   (TMDb, OMDb) vollständig abgerufen. Ein exakter, normalisierter
+   Episodentitel bestimmt die Episodennummer; ein Anbieter mit abweichendem,
+   lokalisiertem Titel bestätigt dieselbe Episode über Staffel- und
+   Episodennummer sowie übereinstimmende Serien- und Episodenkennungen.
+   Teilstring- oder unscharfe Treffer reichen ohne bestätigte Episodennummer
+   nicht aus. Liegt kein exakter Titel vor, darf ein eindeutiger
+   Staffel-/Folgenhinweis die Episode nur dann bestimmen, wenn alle
+   konfigurierten Anbieter diese Nummer führen und ihre Detailangaben
+   übereinstimmen.
+4. Mehrere passende Titel in einer Staffel, widersprüchliche
+   Staffel-/Folgenangaben oder widersprüchliche Episodenkennungen zwischen
+   Anbietern führen zum Überspringen (`ambiguous_episode` oder
+   `provider_conflict`). Fehlt die bestimmte Episodennummer bei einem
+   konfigurierten Anbieter, wird nicht geschrieben.
 5. Die vollständige Anbieterauflösung über denselben Weg wie beim manuellen
    Zuordnen (`fetch_choice`) bestätigt die Identität, den Episodentitel und die
    bestehenden Regeln für Produktionsjahr und Anbieterkennungen.
@@ -238,9 +246,10 @@ der neue Button fehlende Staffel-/Folgen-Identitäten in NFOs ergänzt.
 ## Tests und Dokumentation
 
 - Avior-Dedup: deterministische Auswahl bei genau einer Serie und genau einer
-  Episode innerhalb der bestimmten Staffel, exakte Titelübereinstimmung,
-  Überspringen bei mehreren Serien, mehreren Episoden, Teilstringtreffern,
-  widersprüchlichen Anbietern, fehlendem Titel, fehlendem Staffelhinweis oder
+  Episode innerhalb der bestimmten Staffel, Bestätigung lokalisierter Titel
+  über Staffel-/Episodennummer und Anbieterkennungen, Überspringen bei
+  mehreren Serien, mehreren Episoden, Teilstringtreffern ohne bestätigte
+  Nummer, widersprüchlichen Anbietern, fehlendem Titel, fehlendem Staffelhinweis oder
   fehlgeschlagener Auflösung; keine Anfragen an andere Staffeln; keine
   KI-Aufrufe; Identitätsprüfung und atomarer Fehlerpfad des Manual-Workers.
 - Mediamanagement: Mindestzahl wie beim Serien-Bewertungs-Prefill, strenger
